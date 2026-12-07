@@ -1,0 +1,57 @@
+QUADNAV — CARNET DE DIAGNOSTIC ET DE MESURE
+Périmètre : Arduino, Raspberry Pi, capteurs, comportements ROS et affichage sur le poste opérateur.
+État initial : protocole à exécuter. Les valeurs de configuration ci-dessous viennent du dépôt. Relever les versions réellement déployées avant de conclure.
+
+1. AVANT LA SESSION
+Sur le poste, connecter Tailscale et ouvrir deux sessions avec ssh csablev2. Suivre la rubrique « Première utilisation » du README pour lancer le système une seule fois. Faire le premier essai robot soutenu, avec de la place autour des pattes.
+Sur le Pi, noter la date, la révision de ~/Quad_nav (git rev-parse HEAD), l’identifiant du firmware chargé si connu, le système, le port série, le pilote LiDAR, le modèle caméra, les paramètres actifs et l’état du réseau. Dans les terminaux de mesure, charger /opt/ros/jazzy/setup.bash puis les espaces de travail caméra et Quadnav comme dans le README.
+Vérifier avec ros2 node list et ros2 topic list -t que les producteurs attendus sont présents. ros2 topic info -v /scan permet notamment d’identifier le producteur et sa QoS. Noter aussi les processus facultatifs actifs et les pages web ouvertes.
+
+2. TROUS DANS LE GRAPHIQUE IMU
+Point de départ : des blancs ont été observés pendant des essais. Leur cause exacte reste à mesurer.
+Le firmware vise une trame toutes les 20 ms. Le Pi publie /imu/data. Le visualiseur garde uniquement la dernière mesure et traite les messages environ toutes les 100 ms. Le navigateur interroge /data, puis attend encore 100 ms avant sa prochaine requête. Deux points espacés de plus de 0,5 s à l’écran ne sont pas reliés. Un blanc peut donc apparaître alors que ROS reçoit toujours des données.
+Essai : ouvrir http://100.70.164.36:8082 après lancement de reception_gyroscope. Sur le Pi, dans une deuxième session :
+    ros2 topic hz /imu/data --window 100
+Lors d’un blanc, noter l’heure, sa durée, l’état du robot et le message au-dessus du graphique. Relever immédiatement « max » dans la fenêtre ROS (100 messages ≈ 2 s à 50 Hz). Pour un incident rare, enregistrer le topic dès le départ :
+    ros2 bag record -o imu_essai_01 /imu/data /command
+Choisir un nouveau nom à chaque essai. Arrêter l’enregistrement avec Ctrl+C.
+• ROS régulier pendant le blanc : vérifier les intervalles des requêtes /data dans l’onglet Réseau du navigateur. Comparer les numéros de séquence, le champ fresh et la durée des requêtes. Refaire le test onglet au premier plan, vidéo éteinte puis allumée.
+• Blanc également visible sur ROS : lire les avertissements « Trame IMU ignorée » et les erreurs série dans le terminal du bridge. Comparer ensuite les instants d’émission Arduino aux arrivées sur le Pi. Le message ROS est daté à la réception par le bridge.
+• Après stop, le firmware retourne avant sendImuData() : interruption attendue jusqu’à la remise en service. Après stand, les mesures doivent continuer. Après quit, la passerelle série se ferme. Distinguer ces cas d’un trou en marche normale.
+• Le visualiseur signale une mesure périmée après environ 1 s. Le détecteur IMU utilise aussi un seuil de coupure de 0,5 s pour ses filtres : vérifier son comportement avec un trou injecté dans des mesures simulées. Un trou limité au navigateur n’implique aucune coupure dans le détecteur.
+
+3. ESSAIS FONCTIONNELS
+[ ] Depuis la racine du dépôt, exécuter les tests existants dans leurs dossiers respectifs :
+    (cd ros2_ws/src/quadruped_control && python3 -m unittest discover -s test -p 'test_serial_bridge.py' -v)
+    (cd ros2_ws/src/quadruped_behaviors && python3 -m unittest discover -s test -p 'test_*_logic.py' -v)
+[ ] Commandes : status doit produire une réponse Arduino dans le terminal du bridge. Vérifier start puis stand, l’état annoncé et le mouvement réel. Tester une commande inconnue. Tester quit puis relancer : un seul bridge doit rouvrir le port. Réserver stop à la fin de l’essai : couple coupé et réinitialisation Arduino nécessaire pour réactiver les moteurs.
+[ ] IMU : robot immobile, norme d’accélération proche de 9,81 m/s² et gyroscope proche de zéro. Incliner le robot puis le maintenir : la gravité change d’axe, le gyroscope revient vers zéro. Vérifier axes et signes par rapport à l’avant du robot. Une rotation connue permet de comparer l’angle physique à l’intégrale du gyroscope en rad/s.
+[ ] Comportements IMU : sur enregistrement ou mesures simulées, provoquer FALL, RECOVERED, IMPACT, DRIFT_LEFT/RIGHT et STUCK. Comparer délai, direction et seuil avec les paramètres actifs. Faire aussi une marche normale pour compter les fausses alertes. Vérifier /robot/events et l’absence de commande moteur automatique avec les trois options d’action IMU désactivées par défaut.
+[ ] LiDAR : identifier le pilote qui alimente /scan. Placer une cible à distance connue devant le robot, puis sur le côté. Vérifier sens du repère, distance en mètres et points sur le port 8081. Tester scan vide, valeurs invalides et arrêt du pilote. Le dernier dessin peut rester visible après l’arrêt du flux.
+[ ] Arrêt sur obstacle : en marche, deux scans valides consécutifs sous 1 m dans le secteur avant de ±45° doivent déclencher stand avec les réglages par défaut. Contrôler /obstacle/distance et /command. Refaire avec un seul scan, un objet latéral, puis une nouvelle commande start devant le même obstacle. Mesurer aussi la distance restante à l’arrêt réel.
+[ ] Caméra : vérifier /camera/image_raw, /camera/camera_info, image 640 × 480 et orientation sur le port 8080. Bouger une cible dans le champ et vérifier que l’image suit. Noter la résolution et les réglages effectivement appliqués.
+[ ] Détection : essayer detect et le service /detect_objects avec objet connu, sans objet, caméra arrêtée et modèle absent (sur environnement d’essai). Vérifier le résultat /camera/detections, les boîtes de l’image annotée et le JPEG si activé. En marche, vérifier stand, attente d’une image après stabilisation, résultat et reprise. Tester une commande d’arrêt pendant l’attente : aucune reprise automatique ne doit suivre. Vérifier la réaction à un obstacle toujours présent lors d’une reprise.
+[ ] Redémarrage : fermer les nœuds, vérifier la libération du port série, de la caméra et des ports web, puis refaire status et les trois affichages. Tester séparément la perte du navigateur, du pilote LiDAR et du flux caméra. Consigner ce qui reprend seul et ce qui exige une relance.
+
+4. TEMPS D’EXÉCUTION ET FRÉQUENCES
+Mesurer séparément (a) le temps passé dans un traitement, (b) l’intervalle entre deux exécutions, (c) le retard entre une entrée et son effet observable. ros2 topic hz mesure les intervalles vus par son abonné. Il ne mesure ni le temps CPU d’une fonction ni la latence physique.
+
+Fonction                         Référence issue du code ou cible à relever
+Commande des pattes Arduino      10 ms entre mises à jour (100 Hz), 50 pas par cycle de marche, soit 0,5 s nominale.
+Émission IMU Arduino             20 ms (50 Hz) pendant le fonctionnement normal.
+Statut périodique Arduino        5 s. Examiner le cycle où il coïncide avec commande moteur et émission IMU.
+Visualiseurs IMU / LiDAR         Temporisation de 100 ms chacun. IMU : environ 10 Hz au mieux, selon réseau. LiDAR : vérifier aussi la cadence réelle des scans.
+Caméra / pilote LiDAR            Relever les fréquences configurées sur le Pi et les objectifs d’usage avant comparaison.
+Comportements IMU / obstacle     Déclenchés par les messages. Vérifier le débit traité, les messages manqués et l’âge du message au moment de la décision.
+Détection d’objets               À la demande. Mesurer par requête. En marche, pause nominale de 1 s puis attente d’une image fraîche (timeout 2 s). La republication de l’image annotée à 1 Hz ne mesure pas la vitesse d’inférence.
+
+Mesures à effectuer
+A. Arduino : sur une version instrumentée pour l’essai, utiliser micros() à l’entrée et à la sortie du calcul des quatre pattes, des écritures Dynamixel, de la lecture BNO055, de l’envoi UART et du traitement status. Distinguer status périodique et status demandé. Mesurer aussi l’écart entre deux débuts de mise à jour et le retard de FIN par rapport à l’échéance prévue. Compter les échéances manquées : une exécution rapide après un retard peut masquer celui-ci dans la moyenne. Accumuler les statistiques en mémoire et les sortir après la mesure. Éviter les impressions série à chaque cycle.
+B. Pi : mesurer la cadence de chaque flux avec ros2 topic hz /imu/data, ros2 topic hz /scan et ros2 topic hz /camera/image_raw. Mesurer séparément puis ensemble. Si un outil ne reçoit rien, vérifier producteur et compatibilité QoS. Pour chaque callback (bridge, IMU, obstacle, visualiseurs, détection), chronométrer entrée/sortie avec time.perf_counter_ns() sur une copie instrumentée. Pour la vision, isoler conversion d’image, préparation, inférence, post-traitement et sauvegarde JPEG. Compter entrées, sorties et erreurs. Relever CPU, mémoire et température du Pi pendant la même fenêtre. La capture vidéo brute et les outils de mesure peuvent eux-mêmes modifier la charge : comparer avec et sans enregistrement.
+C. Bout en bout : mesurer commande → réponse Arduino ; deuxième scan obstacle → stand publié → arrêt physique ; detect → résultat disponible ; mouvement visible → image à l’écran. Pour l’arrêt physique ou la vidéo, filmer ensemble un stimulus et sa réponse avec une référence temporelle commune. Une commande publiée ne confirme pas une action mécanique. Pour les segments logiciels, corréler séquences et horodatages ; ne pas soustraire directement les horloges indépendantes du Pi, de l’Arduino et du navigateur.
+D. Répéter à vide, avec chaque sous-système seul, puis avec la configuration complète (marche, capteurs, comportements, trois pages web et requêtes detect). Proposition de campagne : 60 s au repos, 60 s en marche par configuration puis 10 min en charge complète. Répéter les détections, séparer la première inférence des suivantes et noter le nombre d’essais. Tester aussi le chevauchement avec status et obstacle.
+
+5. COMPTE RENDU — UNE LIGNE PAR FONCTION ET PAR SCÉNARIO
+Date / version / scénario / durée / fonction / cible / nombre de mesures / temps de traitement médian, p95 et max / intervalle médian et max / fréquence observée / nombre et proportion d’échéances dépassées / pertes / latence bout en bout / verdict et action.
+
+Pour les tâches périodiques, comparer le temps de FIN à l’échéance de chaque cycle et noter la marge minimale sur toute la campagne. Une moyenne de 100 Hz avec plusieurs cycles en retard ne valide pas la commande à 100 Hz. Pour la caméra, le LiDAR, l’arrêt physique et la détection, convenir d’abord des objectifs manquants (Hz, latence ou distance acceptable). Conclure « tenu dans les scénarios mesurés », « dépassement observé » ou « cible/mesure manquante ». Un maximum mesuré ne constitue pas une garantie de pire cas.
