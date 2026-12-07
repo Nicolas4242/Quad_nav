@@ -34,6 +34,7 @@ setup(
             'serial_bridge = quadruped_control.serial_bridge:main',
             'reception_gyroscope = quadruped_control.reception_gyroscope:main',
             'reception_lidar = quadruped_control.reception_lidar:main',
+            'gps_node = quadruped_control.gps_node:main',
         ],
     },
 )

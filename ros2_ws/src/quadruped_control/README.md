@@ -203,6 +203,7 @@ Le graphique est calculé sur le Pi et transmis au navigateur par
 | `/camera/image_raw` | `sensor_msgs/msg/Image` | `camera` → `web_video_server` quand la vidéo est consultée |
 | `/camera/camera_info` | `sensor_msgs/msg/CameraInfo` | `camera` → outils de vision |
 | `/scan` | `sensor_msgs/msg/LaserScan` | pilote LiDAR externe → `reception_lidar` |
+| `/fix` | `sensor_msgs/msg/NavSatFix` | `gps_node` → observateurs ROS (voir « GPS ») |
 
 | Paramètre | Valeur par défaut | Rôle |
 |---|---|---|
@@ -299,3 +300,89 @@ hors de la fenêtre. Aucun calcul d'orientation n'est ajouté.
 Ce nœud remplace l'ancien affichage texte de reception_gyroscope. Il n'ouvre
 aucun port série et ne publie pas un deuxième topic IMU. Ctrl+C arrête le serveur.
 Les réglages WEB_PORT et REFRESH_MS sont en haut du fichier Python.
+
+## GPS (module DFRobot DFR1103 en I2C)
+
+`gps_node` lit le module GNSS **DFRobot DFR1103** (puce L76K) par I2C et publie
+la position sur `/fix` (`sensor_msgs/msg/NavSatFix`), à 1 Hz par défaut. Il est
+lancé séparément du launch commun.
+
+Le module n'envoie pas de trames NMEA en continu : ses valeurs sont lues dans des
+registres, d'où un nœud dédié plutôt que `nmea_navsat_driver`. La carte des
+registres vient de la bibliothèque officielle
+[DFRobot_GNSSAndRTC](https://github.com/DFRobot/DFRobot_GNSSAndRTC) (licence MIT),
+qui n'est pas utilisée telle quelle : elle renvoie des zéros en cas d'erreur I2C
+(position 0°, 0° prise pour une vraie position). Ici, chaque lecture est vérifiée.
+
+### Branchement
+
+**Pi éteint et débranché.** Faire vérifier le câblage par une deuxième personne.
+Ne jamais brancher ni débrancher le module quand le Pi est alimenté.
+
+| Module DFR1103 | Raspberry Pi (connecteur 40 broches) |
+|---|---|
+| `+` (VCC) | **3,3 V**, broche 1 (pas les broches 2 et 4, en 5 V) |
+| `−` (GND) | GND, broche 6 (ou 9) |
+| `D/T` (SDA) | SDA, broche 3 (GPIO2) |
+| `C/R` (SCL) | SCL, broche 5 (GPIO3) |
+
+Commutateur du module sur `I2C`. Antenne sur le connecteur IPEX, face métallique
+vers le ciel. Le GPS utilise l'I2C et non l'USB : il ne change pas les ports
+`/dev/ttyUSB*` de l'Arduino et du LiDAR.
+
+### Vérifier l'I2C puis lancer
+
+```bash
+ls /dev/i2c-1                 # absent : activer dtparam=i2c_arm=on, puis redémarrer
+sudo apt install i2c-tools
+i2cdetect 1 0x66 0x66         # nœud arrêté ; le tableau doit afficher 66
+```
+
+Le build reste celui du package (`colcon build --packages-select quadruped_control`) ;
+`rosdep` installe `python3-smbus`. Ensuite :
+
+```bash
+ros2 run quadruped_control gps_node
+ros2 topic echo /fix --once   # dans un autre terminal, Jazzy et workspace chargés
+```
+
+Messages attendus : `Module GPS détecté ; attente du fix`, puis
+`Fix GPS obtenu (N satellites).` Si le module est absent, le nœud le signale
+(au plus toutes les 10 s) et réessaie sans s'arrêter.
+
+| Paramètre | Défaut | Rôle |
+|---|---|---|
+| `i2c_bus` | `1` | Bus `/dev/i2c-1` |
+| `i2c_address` | `0x66` (102) | Adresse du module |
+| `frame_id` | `gps_link` | Repère de l'antenne |
+| `publish_rate_hz` | `1.0` | Entre 0,01 et 50 Hz, sinon 1 Hz |
+| `gnss_mode` | `7` | 1 GPS, 2 BeiDou, 4 GLONASS, sommes possibles ; hors de 1…7, le nœud s'arrête |
+
+### Contenu de `/fix`
+
+- Avec fix : `status.status = 0` et latitude, longitude en degrés signés.
+- Sans fix (souvent en intérieur) : `status.status = -1`, latitude et longitude `NaN`.
+- Erreur I2C : aucun message, reconnexion au cycle suivant.
+- Altitude toujours `NaN` : ROS attend une hauteur au-dessus de l'ellipsoïde WGS 84,
+  le module donne probablement une altitude au-dessus du niveau de la mer.
+- `status.service = 0` et covariance inconnue : les registres ne donnent ni les
+  constellations utilisées ni la précision (HDOP).
+
+Tests de logique (faux bus I2C, faux ROS), depuis `ros2_ws/src/quadruped_control` :
+
+```bash
+python3 -m unittest discover -s test -p 'test_gps.py' -v
+```
+
+### Limites
+
+- Non validé sur le matériel : essais à faire en intérieur, à l'extérieur
+  (délai du fix, comparaison avec une carte) et module immobile plusieurs minutes
+  (dispersion, précision réelle d'environ 2 m annoncée).
+- Hypothèses à confirmer : l'écriture RTC faite par la bibliothèque à
+  l'initialisation est omise ; les temporisations (100 ms par commande) sont
+  reprises de la bibliothèque.
+- Les 29 registres sont lus un par un : une lecture peut chevaucher une mise à jour
+  du module, et l'âge de la position n'est pas connu. L'horodatage est celui de
+  réception sur le Pi.
+- Pas encore intégré au launch commun `robot.launch.py`.
