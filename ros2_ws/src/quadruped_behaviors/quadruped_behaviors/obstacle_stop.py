@@ -1,7 +1,7 @@
 """Arrêter la marche quand un obstacle est trop proche du LiDAR.
 
 Le nœud lit /scan (pilote LiDAR) et /command. Pendant la marche, si un point de
-la zone avant est plus proche que STOP_DISTANCE_M sur CONSECUTIVE_SCANS relevés
+la zone avant est plus proche que stop_distance sur consecutive_scans relevés
 consécutifs, il publie 'stand' sur /command ; serial_bridge le transmet à
 l'Arduino comme une commande tapée dans command_emit.
 """
@@ -9,6 +9,7 @@ l'Arduino comme une commande tapée dans command_emit.
 import math
 
 import rclpy
+from quadruped_control.robot_config import settings
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -16,14 +17,6 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Float32, String
 
 from quadruped_behaviors.obstacle_logic import ObstacleGuard, closest_in_sector, wrap_angle
-
-# ===================== Réglages =====================
-STOP_DISTANCE_M = 1.0        # Distance d'arrêt (m) : à modifier ici.
-FRONT_HALF_ANGLE_DEG = 45.0  # Demi-largeur de la zone surveillée (180 = tout autour).
-FORWARD_ANGLE_DEG = 0.0      # Angle du LiDAR qui pointe vers l'avant du robot.
-MIN_VALID_RANGE_M = 0.15     # Plus près : supposé être le robot lui-même, ignoré.
-CONSECUTIVE_SCANS = 2        # Relevés successifs requis avant l'arrêt (anti-bruit).
-# ====================================================
 
 WALK_COMMANDS = {'start'}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
@@ -34,24 +27,19 @@ class ObstacleStop(Node):
 
     def __init__(self):
         super().__init__('obstacle_stop')
-        # Les constantes ci-dessus servent de valeurs par défaut aux paramètres ROS.
-        self.declare_parameter('stop_distance', float(STOP_DISTANCE_M))
-        self.declare_parameter('front_half_angle_deg', float(FRONT_HALF_ANGLE_DEG))
-        self.declare_parameter('forward_angle_deg', float(FORWARD_ANGLE_DEG))
-        self.declare_parameter('min_valid_range', float(MIN_VALID_RANGE_M))
-        self.declare_parameter('consecutive_scans', int(CONSECUTIVE_SCANS))
-        stop_distance = self.get_parameter('stop_distance').value
-        self.half_width = math.radians(self.get_parameter('front_half_angle_deg').value)
-        self.forward_angle = math.radians(self.get_parameter('forward_angle_deg').value)
-        self.min_valid_range = self.get_parameter('min_valid_range').value
-        self.guard = ObstacleGuard(stop_distance, self.get_parameter('consecutive_scans').value)
+        self.cfg = settings(self, 'obstacle_stop')
+        stop_distance = self.cfg.stop_distance
+        self.half_width = math.radians(self.cfg.front_half_angle_deg)
+        self.forward_angle = math.radians(self.cfg.forward_angle_deg)
+        self.min_valid_range = self.cfg.min_valid_range
+        self.guard = ObstacleGuard(stop_distance, self.cfg.consecutive_scans)
         self.walking = False
 
-        self.command_publisher = self.create_publisher(String, 'command', 10)
-        self.distance_publisher = self.create_publisher(Float32, 'obstacle/distance', 10)
-        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-        self.create_subscription(LaserScan, 'scan', self.scan_callback, qos)
-        self.create_subscription(String, 'command', self.command_callback, 10)
+        self.command_publisher = self.create_publisher(String, self.cfg.topics.command, self.cfg.command_depth)
+        self.distance_publisher = self.create_publisher(Float32, self.cfg.topics.distance, self.cfg.distance_depth)
+        qos = QoSProfile(depth=self.cfg.scan_depth, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.create_subscription(LaserScan, self.cfg.topics.scan, self.scan_callback, qos)
+        self.create_subscription(String, self.cfg.topics.command, self.command_callback, self.cfg.command_depth)
         self.get_logger().info(
             f'Arrêt automatique à {stop_distance:.2f} m, zone ±'
             f'{math.degrees(self.half_width):.0f}° autour de '

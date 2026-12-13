@@ -23,26 +23,11 @@ port série. La caméra utilise les packages existants `camera_ros` et
 
 ## Configuration et lancement commun
 
-Deux fichiers organisent le démarrage :
-
-- `config/robot.yaml` contient les réglages, regroupés par nom de nœud sous
-  `ros__parameters`. ROS transmet à chaque nœud le bloc qui le concerne.
-- `launch/robot.launch.py` démarre les trois programmes et leur passe ce fichier.
-  Les noms des nœuds sont fixés pour correspondre au YAML et conserver les topics
-  `/command`, `/imu/data`, `/camera/image_raw` et `/camera/camera_info`.
-
-Le YAML reprend le port série `/dev/ttyUSB0` à 115200 bauds, le repère `imu_link`,
-la conversion degrés/s vers radians/s, les images 640 × 480 et la rotation 180°.
-Le mode capteur `"1640:1232"` reprend le réglage testé sur l'IMX219 pour éviter le
-recadrage du mode 640 × 480. Il s'agit d'une chaîne de caractères, d'où les
-guillemets. Le serveur web écoute sur le port 8080 et s'abonne avec le profil QoS
-`sensor_data` déjà utilisé pour la caméra.
-
-Les valeurs du YAML remplacent les valeurs par défaut déclarées dans les nœuds,
-sans ajouter de lecteur YAML dans leur code. Ces réglages sont appliqués au
-démarrage : modifier le fichier source, reconstruire le package, puis relancer.
-Les valeurs par défaut du bridge restent utiles lorsqu'il est lancé seul sans
-fichier de paramètres.
+Le fichier [config/robot.yaml](config/robot.yaml) regroupe le démarrage, les capteurs,
+les comportements, la vision, les délais et les interfaces web. Les nœuds du projet
+le lisent aussi avec `ros2 run`. Les valeurs changent au redémarrage du nœud.
+Consulter [le guide de configuration](../../../CONFIGURATION_PI.md) pour les
+surcharges, les ports et les lanceurs. Les exemples ci-dessous utilisent les réglages livrés.
 
 Références : [paramètres de camera_ros 0.7.0](https://github.com/christianrauch/camera_ros/tree/0.7.0#parameters),
 [web_video_server](https://github.com/RobotWebTools/web_video_server/tree/ros2).
@@ -169,11 +154,7 @@ du Pi, par exemple son IP Tailscale. La page se met à jour automatiquement ;
 aucun bureau sur le Pi ni ROS sur le Mac n'est nécessaire. `Ctrl+C` dans le
 terminal du nœud arrête le serveur. Fermer l'onglet laisse le nœud actif.
 
-Trois constantes en haut de `reception_lidar.py` règlent le port (`WEB_PORT =
-8081`), la vue initiale (`VIEW_RANGE = 5.0`, soit ±5 mètres) et la période
-(`REFRESH_MS = 100`, soit au maximum 10 mises à jour/s). Le port 8080 reste
-disponible pour la caméra. Si 8081 est occupé, le programme signale l'erreur sans
-choisir silencieusement un autre port.
+Le bloc `lidar_subscriber` règle notamment `port`, `view_range_m` et `refresh_ms`.
 
 Les angles et distances sont convertis par `x = r cos(angle)` et
 `y = r sin(angle)`. Les points non finis ou hors de la plage du capteur sont

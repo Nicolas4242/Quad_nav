@@ -1,7 +1,7 @@
 # Comportements à partir des capteurs (`quadruped_behaviors`)
 
 Ce package ajoute trois nœuds qui **utilisent** les capteurs déjà publiés par
-`quadruped_control`, sans modifier ses fichiers. Ils lisent les topics
+`quadruped_control`, avec sa configuration commune. Ils lisent les topics
 existants et, quand il faut agir, publient une commande sur `/command`,
 exactement comme `command_emit` : `serial_bridge` la transmet ensuite à
 l'Arduino.
@@ -20,7 +20,7 @@ source /opt/ros/jazzy/setup.bash
 source ~/camera_ws/install/local_setup.bash
 cd ~/Quad_nav/ros2_ws
 sudo apt install python3-opencv python3-numpy
-colcon build --symlink-install --packages-select quadruped_behaviors
+colcon build --symlink-install --packages-up-to quadruped_behaviors
 source install/local_setup.bash
 ```
 
@@ -50,9 +50,10 @@ sait si le robot doit marcher en suivant `/command` (`start` → marche ;
 
 Le biais du gyroscope est appris quand le robot est immobile, puis retiré
 pendant la marche. Par défaut, les événements sont seulement signalés. Pour
-réagir automatiquement, passer à `True` en haut de `imu_monitor.py` :
-`STOP_ON_FALL` (envoie `stop`, couple coupé), `STAND_ON_IMPACT`,
-`STAND_ON_STUCK`.
+réagir automatiquement, régler `stop_on_fall` (coupure du couple),
+`stand_on_impact` et `stand_on_stuck` dans le bloc `imu_monitor` de
+[robot.yaml](../quadruped_control/config/robot.yaml). Conserver la coupure du couple
+désactivée sur un robot non soutenu.
 
 **À vérifier sur le robot :**
 - **Axes de montage** : poser le robot à plat et faire `ros2 topic echo /imu/data --once`.
@@ -69,15 +70,8 @@ réagir automatiquement, passer à `True` en haut de `imu_monitor.py` :
 
 ## `obstacle_stop` : arrêt devant un obstacle
 
-Les réglages sont en haut de `obstacle_stop.py` :
-
-```python
-STOP_DISTANCE_M = 1.0        # Distance d'arrêt (m) : à modifier ici.
-FRONT_HALF_ANGLE_DEG = 45.0  # Zone surveillée : ±45° autour de l'avant (180 = tout autour).
-FORWARD_ANGLE_DEG = 0.0      # Angle du LiDAR qui pointe vers l'avant du robot.
-MIN_VALID_RANGE_M = 0.15     # Plus près : supposé être le robot lui-même, ignoré.
-CONSECUTIVE_SCANS = 2        # Relevés successifs requis avant l'arrêt.
-```
+Le bloc `obstacle_stop` du YAML regroupe la distance d’arrêt, le secteur,
+le montage du LiDAR, la portée minimale et le nombre de scans consécutifs.
 
 Après une modification, relancer le nœud (reconstruire d'abord si le package
 n'a pas été construit avec `--symlink-install`). Pour un essai ponctuel :
@@ -97,11 +91,11 @@ la dernière image (refusée si elle a plus de 2 s) avec SSD MobileNet v3
 (80 classes COCO : personne, chaise, bouteille, chien...) sur le CPU,
 grâce à OpenCV DNN.
 
-**Si le robot marche**, le nœud envoie `stand`, attend `SETTLE_TIME_S` (1 s)
+**Si le robot marche**, le nœud envoie `stand`, attend `settle_time` (1 s)
 que le robot soit immobile, analyse une image reçue après cette attente, puis
-renvoie `start`. Si `stand`, `stop` ou `quit` arrive pendant la pause, la marche
+renvoie `start` si `resume_after_detection` est actif (même après échec possible). Si `stand`, `stop` ou `quit` arrive pendant la pause, la marche
 n'est pas relancée. Le service répond dès l'arrêt ; le résultat arrive ensuite
-sur `/camera/detections`. Désactivable avec `PAUSE_WHILE_WALKING = False`.
+sur `/camera/detections`. Désactivable avec `pause_while_walking: false`.
 Comme `imu_monitor` voit passer ce `start`, il remet son cap à zéro.
 
 `serial_bridge` affichera « Commande refusée : detect » : c'est normal, car
@@ -124,7 +118,7 @@ wget https://raw.githubusercontent.com/opencv/opencv_extra/4.x/testdata/dnn/ssd_
 ```
 
 Le dossier se change avec `-p model_dir:=...`, et le score minimal avec
-`CONFIDENCE_THRESHOLD`.
+`confidence_threshold`.
 
 ## Tests
 

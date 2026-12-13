@@ -17,7 +17,7 @@ class FakeNode:
         self.parameters = {}
         self.logger = Mock()
 
-    def declare_parameter(self, name, value):
+    def declare_parameter(self, name, value, **kwargs):
         self.parameters[name] = value
 
     def get_parameter(self, name):
@@ -99,11 +99,11 @@ class SerialBridgeTests(unittest.TestCase):
             b'9.81,180,-90,0\r\n', b'STATUS,ready=1\n'])
         self.node.imu_publisher.publish.assert_called_once()
         msg = self.node.imu_publisher.publish.call_args.args[0]
-        self.assertEqual(msg.header.frame_id, 'imu_link')
+        self.assertEqual(msg.header.frame_id, self.node.cfg.imu_frame_id)
         self.assertEqual(msg.header.stamp, 'stamp')
         self.assertEqual(msg.linear_acceleration.z, 9.81)
-        self.assertAlmostEqual(msg.angular_velocity.x, math.pi)
-        self.assertAlmostEqual(msg.angular_velocity.y, -math.pi / 2)
+        self.assertAlmostEqual(msg.angular_velocity.x, math.pi if self.node.gyro_in_degrees else 180)
+        self.assertAlmostEqual(msg.angular_velocity.y, -math.pi / 2 if self.node.gyro_in_degrees else -90)
         self.assertEqual(msg.orientation_covariance[0], -1.0)
         self.assertEqual(self.node.logger.info.call_count, 2)
 
@@ -124,7 +124,7 @@ class SerialBridgeTests(unittest.TestCase):
 
     def test_oversized_line_is_discarded_until_newline(self):
         self.feed([
-            b'x' * 4096, b'x', b'IMU,0,0,1,0,0,0\n',
+            b'x' * self.node.cfg.max_line_bytes, b'x', b'IMU,0,0,1,0,0,0\n',
             b'IMU,0,0,2,0,0,0\n'])
         self.node.imu_publisher.publish.assert_called_once()
         msg = self.node.imu_publisher.publish.call_args.args[0]
@@ -182,7 +182,8 @@ class SerialBridgeTests(unittest.TestCase):
                 patch.object(bridge.threading, 'Thread', return_value=reader):
             bridge.main()
         open_port.assert_called_once_with(
-            '/dev/ttyUSB0', 115200, timeout=1, write_timeout=1, exclusive=True)
+            node.cfg.serial_port, node.cfg.baud_rate, timeout=node.cfg.read_timeout_s,
+            write_timeout=node.cfg.write_timeout_s, exclusive=True)
         self.assertEqual(events, ['join', 'close', 'destroy', 'shutdown'])
 
 

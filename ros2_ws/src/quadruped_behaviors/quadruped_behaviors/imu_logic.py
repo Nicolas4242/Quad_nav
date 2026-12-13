@@ -70,6 +70,12 @@ class ImuThresholds:
     stuck_rms_threshold: float = 0.3
     stuck_window: float = 3.0
     stuck_grace: float = 2.0
+    max_gap_s: float = 0.5
+    still_gyro_rad_s: float = 0.2
+    min_gravity: float = 1.0
+    drift_reset_ratio: float = 0.5
+    stuck_min_coverage: float = 0.8
+    stuck_reset_ratio: float = 2.0
 
 
 @dataclass
@@ -85,9 +91,6 @@ class ImuEvent:
 
 class ImuEventDetector:
     """Traiter les mesures une à une et signaler les nouveaux événements."""
-
-    MAX_GAP_S = 0.5           # Au-delà, trou dans les données : filtres réinitialisés.
-    STILL_GYRO_RAD_S = 0.2    # Rotation maximale pour apprendre le biais du gyroscope.
 
     def __init__(self, thresholds=None):
         self.cfg = thresholds or ImuThresholds()
@@ -136,7 +139,7 @@ class ImuEventDetector:
         self._last_t = t
         if dt <= 0.0:
             return []
-        if dt > self.MAX_GAP_S:
+        if dt > self.cfg.max_gap_s:
             self.gravity = acc
             self._forward_window.clear()
             return []
@@ -145,7 +148,7 @@ class ImuEventDetector:
         k = dt / (cfg.gravity_time_constant + dt)
         self.gravity = tuple(g + k * (a - g) for g, a in zip(self.gravity, acc))
         g_norm = _norm(self.gravity)
-        if g_norm < 1.0:
+        if g_norm < cfg.min_gravity:
             return []  # Chute libre ou mesures nulles : verticale inconnue.
         g_unit = tuple(g / g_norm for g in self.gravity)
         cos_tilt = max(-1.0, min(1.0, _dot(g_unit, self._up)))
@@ -158,7 +161,7 @@ class ImuEventDetector:
         # Rotation autour de la verticale réelle (positif = vers la gauche).
         yaw_rate = _dot(gyro, g_unit)
         if not self.walking:
-            if _norm(gyro) < self.STILL_GYRO_RAD_S:
+            if _norm(gyro) < cfg.still_gyro_rad_s:
                 kb = dt / (cfg.gyro_bias_time_constant + dt)
                 self.gyro_bias += kb * (yaw_rate - self.gyro_bias)
         elif not self.fallen:
@@ -217,7 +220,7 @@ class ImuEventDetector:
 
     def _check_drift(self):
         threshold = self.cfg.drift_threshold_deg
-        if abs(self.heading_deg) < threshold / 2.0:
+        if abs(self.heading_deg) < threshold * self.cfg.drift_reset_ratio:
             self._drift_side = 0  # Revenu près du cap initial : nouvelle alerte possible.
             return []
         side = 0
@@ -239,12 +242,12 @@ class ImuEventDetector:
             window.popleft()
         if t - self._walk_start_t < cfg.stuck_grace + cfg.stuck_window:
             return []
-        if window[-1][0] - window[0][0] < 0.8 * cfg.stuck_window:
+        if window[-1][0] - window[0][0] < cfg.stuck_min_coverage * cfg.stuck_window:
             return []  # Fenêtre incomplète (mesures manquantes).
         rms = math.sqrt(sum(a * a for _, a in window) / len(window))
         if rms < cfg.stuck_rms_threshold and not self._stuck_reported:
             self._stuck_reported = True
             return [ImuEvent('STUCK', f'rms_acc_avant={rms:.2f}m/s2')]
-        if rms >= 2.0 * cfg.stuck_rms_threshold:
+        if rms >= cfg.stuck_reset_ratio * cfg.stuck_rms_threshold:
             self._stuck_reported = False  # Le robot avance de nouveau.
         return []

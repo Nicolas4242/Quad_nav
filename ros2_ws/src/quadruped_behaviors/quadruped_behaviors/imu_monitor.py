@@ -8,17 +8,13 @@ si le robot est censé marcher. Il n'ouvre aucun port série. Les événements s
 from dataclasses import fields
 
 import rclpy
+from quadruped_control.robot_config import settings
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
 from std_msgs.msg import String
 
 from quadruped_behaviors.imu_logic import ImuEventDetector, ImuThresholds
-
-# Réactions automatiques. False : l'événement est seulement signalé.
-STOP_ON_FALL = False     # Envoyer 'stop' (couple des moteurs coupé) après une chute.
-STAND_ON_IMPACT = False  # Envoyer 'stand' après un choc pendant la marche.
-STAND_ON_STUCK = False   # Envoyer 'stand' si le robot marche sans avancer.
 
 WALK_COMMANDS = {'start'}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
@@ -29,23 +25,13 @@ class ImuMonitor(Node):
 
     def __init__(self):
         super().__init__('imu_monitor')
-        defaults = ImuThresholds()
-        values = {}
-        for field in fields(ImuThresholds):
-            self.declare_parameter(field.name, getattr(defaults, field.name))
-            values[field.name] = self.get_parameter(field.name).value
-        self.declare_parameter('stop_on_fall', STOP_ON_FALL)
-        self.declare_parameter('stand_on_impact', STAND_ON_IMPACT)
-        self.declare_parameter('stand_on_stuck', STAND_ON_STUCK)
-        self.stop_on_fall = self.get_parameter('stop_on_fall').value
-        self.stand_on_impact = self.get_parameter('stand_on_impact').value
-        self.stand_on_stuck = self.get_parameter('stand_on_stuck').value
-
+        self.cfg = settings(self, 'imu_monitor')
+        values = {f.name: getattr(self.cfg, f.name) for f in fields(ImuThresholds)}
         self.detector = ImuEventDetector(ImuThresholds(**values))
-        self.event_publisher = self.create_publisher(String, 'robot/events', 10)
-        self.command_publisher = self.create_publisher(String, 'command', 10)
-        self.create_subscription(Imu, 'imu/data', self.imu_callback, 50)
-        self.create_subscription(String, 'command', self.command_callback, 10)
+        self.event_publisher = self.create_publisher(String, self.cfg.topics.events, self.cfg.event_depth)
+        self.command_publisher = self.create_publisher(String, self.cfg.topics.command, self.cfg.command_depth)
+        self.create_subscription(Imu, self.cfg.topics.imu, self.imu_callback, self.cfg.imu_depth)
+        self.create_subscription(String, self.cfg.topics.command, self.command_callback, self.cfg.command_depth)
         self.get_logger().info(
             'Surveillance IMU active : chute, choc, déviation, blocage. '
             f'Axes : haut={values["up_axis"]}, avant={values["forward_axis"]}.')
@@ -74,11 +60,11 @@ class ImuMonitor(Node):
         text = event.to_text()
         self.get_logger().warning(f'Événement IMU : {text}')
         self.event_publisher.publish(String(data=text))
-        if event.kind == 'FALL' and self.stop_on_fall:
+        if event.kind == 'FALL' and self.cfg.stop_on_fall:
             self.send_command('stop', 'chute détectée')
-        elif event.kind == 'IMPACT' and self.stand_on_impact and self.detector.walking:
+        elif event.kind == 'IMPACT' and self.cfg.stand_on_impact and self.detector.walking:
             self.send_command('stand', 'choc détecté')
-        elif event.kind == 'STUCK' and self.stand_on_stuck and self.detector.walking:
+        elif event.kind == 'STUCK' and self.cfg.stand_on_stuck and self.detector.walking:
             self.send_command('stand', 'robot bloqué')
 
     def send_command(self, command, reason):

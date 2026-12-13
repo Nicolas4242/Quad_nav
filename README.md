@@ -2,6 +2,11 @@
 
 Le Raspberry Pi exécute ROS 2. Il reçoit les scans du LiDAR C1 et les images de la caméra, puis échange les commandes et les mesures IMU avec l’Arduino Mega 2560 par liaison série. L’Arduino pilote les douze servomoteurs. Depuis un ordinateur, on commande le robot en SSH et on consulte les capteurs dans un navigateur.
 
+**Configuration Raspberry Pi.** Modifier [robot.yaml](ros2_ws/src/quadruped_control/config/robot.yaml).
+Consulter [le guide](CONFIGURATION_PI.md) et contrôler le démarrage sans lancer le matériel avec
+`ros2 launch quadruped_control robot.launch.py preview:=true`. Le parcours ci-dessous correspond
+au YAML livré. Si un pilote, un serveur ou les comportements démarrent déjà dans A, ne pas les lancer deux fois.
+
 **Parcours courant.** Se connecter par Tailscale, lancer le terminal A, puis envoyer `status` dans le terminal B. Une fois la réponse Arduino visible dans A, ouvrir les visualisations ou activer les comportements souhaités. Les sections techniques en fin de page servent à modifier le code ou à diagnostiquer un écart.
 
 ## Première connexion au Raspberry Pi depuis un nouvel ordinateur
@@ -96,7 +101,7 @@ ros2 pkg prefix sllidar_ros2
 Si le package est trouvé, lancer dans cette même session :
 
 ```bash
-ros2 launch sllidar_ros2 sllidar_c1_launch.py serial_port:=/dev/ttyUSB1 serial_baudrate:=460800 frame_id:=laser_frame
+ros2 launch quadruped_control robot.launch.py use_serial:=false use_camera:=false use_web_video:=false use_lidar:=true use_imu_web:=false use_lidar_web:=false use_behaviors:=false
 ```
 
 Si ROS ne trouve pas le package, charger le fichier `install/local_setup.bash` du workspace du pilote sur le Pi, puis réessayer. Laisser le pilote actif. Le débit de 460800 bauds correspond au [lancement officiel du C1](https://github.com/Slamtec/sllidar_ros2/blob/main/launch/sllidar_c1_launch.py). Vérifier que le périphérique choisi correspond bien au LiDAR ; le bridge Arduino utilise normalement `/dev/ttyUSB0`.
@@ -179,7 +184,7 @@ ros2 pkg prefix quadruped_control
 ros2 pkg prefix quadruped_behaviors
 ```
 
-Les deux préfixes doivent pointer dans `~/Quad_nav/ros2_ws/install`. Les paramètres du bridge et de la caméra sont dans [robot.yaml](ros2_ws/src/quadruped_control/config/robot.yaml). Pour isoler une panne, quitter d’abord le lancement actif dans A, puis relancer `ros2 launch quadruped_control robot.launch.py use_serial:=false` pour la caméra seule, ou ajouter `use_camera:=false use_web_video:=false` à la commande de lancement de base pour le bridge seul.
+Les deux préfixes doivent pointer dans `~/Quad_nav/ros2_ws/install`. Les paramètres du Pi, des comportements et du banc sont dans [robot.yaml](ros2_ws/src/quadruped_control/config/robot.yaml). Pour isoler une panne, quitter d’abord le lancement actif dans A, puis relancer `ros2 launch quadruped_control robot.launch.py use_serial:=false use_camera:=true use_web_video:=false use_lidar:=false use_imu_web:=false use_lidar_web:=false use_behaviors:=false` pour la caméra seule, ou ajouter `use_serial:=true use_camera:=false use_web_video:=false use_lidar:=false use_imu_web:=false use_lidar_web:=false use_behaviors:=false` à la commande de lancement de base pour le bridge seul.
 
 ## Où intervenir dans le dépôt
 

@@ -9,7 +9,7 @@ immobile, analyse une image prise après cet arrêt, puis relance la marche
 
 Résultats : journal, /camera/detections (JSON dans std_msgs/String),
 /camera/detections/image (image annotée, visible avec web_video_server) et
-une copie JPEG dans SAVE_DIR.
+une copie JPEG dans save_dir.
 """
 
 import json
@@ -18,30 +18,16 @@ import time
 
 import cv2
 import rclpy
+from quadruped_control.robot_config import settings
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 from quadruped_behaviors.vision_utils import (
     SsdMobilenetDetector, draw_detections, image_to_bgr)
-
-# ===================== Réglages =====================
-TRIGGER_WORD = 'detect'          # Mot à taper dans command_emit.
-CONFIDENCE_THRESHOLD = 0.5       # Score minimal d'un objet (0 à 1).
-NMS_THRESHOLD = 0.4              # Fusion des cadres qui se recouvrent.
-INPUT_SIZE = 320                 # Taille d'entrée du réseau (pixels).
-MAX_FRAME_AGE_S = 2.0            # Image plus ancienne : refusée (caméra arrêtée ?).
-PAUSE_WHILE_WALKING = True       # Arrêter la marche pendant la détection.
-SETTLE_TIME_S = 1.0              # Attente après 'stand' avant de prendre l'image.
-FRESH_FRAME_TIMEOUT_S = 2.0      # Attente maximale d'une image prise après l'arrêt.
-MODEL_DIR = '~/models/ssd_mobilenet_v3'
-WEIGHTS_FILE = 'frozen_inference_graph.pb'
-CONFIG_FILE = 'ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt'
-SAVE_DIR = '~/detections'        # '' pour ne pas enregistrer les images.
-# ====================================================
 
 WALK_COMMANDS = {'start'}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
@@ -52,20 +38,9 @@ class ObjectDetector(Node):
 
     def __init__(self):
         super().__init__('object_detector')
-        self.declare_parameter('trigger_word', TRIGGER_WORD)
-        self.declare_parameter('confidence_threshold', CONFIDENCE_THRESHOLD)
-        self.declare_parameter('nms_threshold', NMS_THRESHOLD)
-        self.declare_parameter('input_size', INPUT_SIZE)
-        self.declare_parameter('pause_while_walking', PAUSE_WHILE_WALKING)
-        self.declare_parameter('settle_time', SETTLE_TIME_S)
-        self.declare_parameter('model_dir', MODEL_DIR)
-        self.declare_parameter('save_dir', SAVE_DIR)
-        self.trigger_word = self.get_parameter('trigger_word').value.strip().lower()
-        self.confidence = self.get_parameter('confidence_threshold').value
-        self.nms = self.get_parameter('nms_threshold').value
-        self.pause_while_walking = self.get_parameter('pause_while_walking').value
-        self.settle_time = self.get_parameter('settle_time').value
-        self.save_dir = os.path.expanduser(self.get_parameter('save_dir').value)
+        self.cfg = settings(self, 'object_detector')
+        self.trigger_word = self.cfg.trigger_word.strip().lower()
+        self.save_dir = os.path.expanduser(self.cfg.save_dir)
 
         self.last_image = None
         self.last_image_time = 0.0
@@ -81,23 +56,24 @@ class ObjectDetector(Node):
         self.own_commands = []
         self.detector = self.load_model()
 
-        self.result_publisher = self.create_publisher(String, 'camera/detections', 10)
-        self.image_publisher = self.create_publisher(Image, 'camera/detections/image', 1)
-        self.command_publisher = self.create_publisher(String, 'command', 10)
+        self.result_publisher = self.create_publisher(String, self.cfg.topics.detections, self.cfg.result_depth)
+        self.image_publisher = self.create_publisher(Image, self.cfg.topics.annotated, self.cfg.annotated_depth)
+        self.command_publisher = self.create_publisher(String, self.cfg.topics.command, self.cfg.command_depth)
         self.create_subscription(
-            Image, 'camera/image_raw', self.image_callback, qos_profile_sensor_data)
-        self.create_subscription(String, 'command', self.command_callback, 10)
-        self.create_service(Trigger, 'detect_objects', self.service_callback)
+            Image, self.cfg.topics.image, self.image_callback,
+            QoSProfile(depth=self.cfg.image_depth, reliability=ReliabilityPolicy.BEST_EFFORT))
+        self.create_subscription(String, self.cfg.topics.command, self.command_callback, self.cfg.command_depth)
+        self.create_service(Trigger, self.cfg.topics.detect_service, self.service_callback)
         # Republier la dernière image annotée pour qu'elle reste visible dans le navigateur.
-        self.create_timer(1.0, self.republish_annotated)
+        self.create_timer(self.cfg.annotated_period_s, self.republish_annotated)
         self.get_logger().info(
             f'Détection prête : taper "{self.trigger_word}" dans command_emit '
-            'ou appeler le service /detect_objects.')
+            f'ou appeler le service {self.cfg.topics.detect_service}.')
 
     def load_model(self):
-        model_dir = os.path.expanduser(self.get_parameter('model_dir').value)
-        weights = os.path.join(model_dir, WEIGHTS_FILE)
-        config = os.path.join(model_dir, CONFIG_FILE)
+        model_dir = os.path.expanduser(self.cfg.model_dir)
+        weights = os.path.join(model_dir, self.cfg.weights_file)
+        config = os.path.join(model_dir, self.cfg.config_file)
         missing = [path for path in (weights, config) if not os.path.isfile(path)]
         if missing:
             self.get_logger().error(
@@ -106,7 +82,8 @@ class ObjectDetector(Node):
             return None
         try:
             detector = SsdMobilenetDetector(
-                weights, config, self.get_parameter('input_size').value)
+                weights, config, self.cfg.input_size, self.cfg.input_mean,
+                self.cfg.input_divisor, self.cfg.swap_rb)
         except cv2.error as error:
             self.get_logger().error(f'Chargement du modèle impossible : {error}')
             return None
@@ -146,18 +123,18 @@ class ObjectDetector(Node):
         """Détecter tout de suite, ou arrêter d'abord le robot s'il marche."""
         if self.busy:
             return self.fail('une détection est déjà en cours')
-        if not (self.walking and self.pause_while_walking):
+        if not (self.walking and self.cfg.pause_while_walking):
             return self.run_detection()
         if self.detector is None:
             return self.fail('modèle non chargé (voir le journal au démarrage)')
 
         self.busy = True
-        self.resume_after = True
+        self.resume_after = self.cfg.resume_after_detection
         self.send_command('stand')
         self.walking = False
-        self.settled_at = time.monotonic() + self.settle_time
-        self.pause_timer = self.create_timer(0.1, self.poll_pause)
-        message = (f'robot arrêté pour la détection ; image prise après {self.settle_time:.1f} s, '
+        self.settled_at = time.monotonic() + self.cfg.settle_time
+        self.pause_timer = self.create_timer(self.cfg.pause_poll_s, self.poll_pause)
+        message = (f'robot arrêté pour la détection ; image prise après {self.cfg.settle_time:.1f} s, '
                    'résultat sur /camera/detections')
         self.get_logger().info(f'Détection : {message}.')
         return True, message
@@ -171,7 +148,7 @@ class ObjectDetector(Node):
             self.finish_pause()
             self.run_detection()
             self.resume_walking()
-        elif now > self.settled_at + FRESH_FRAME_TIMEOUT_S:
+        elif now > self.settled_at + self.cfg.fresh_frame_timeout_s:
             self.finish_pause()
             self.fail('aucune image reçue après l\'arrêt du robot')
             self.resume_walking()
@@ -199,7 +176,7 @@ class ObjectDetector(Node):
         if self.last_image is None:
             return self.fail('aucune image reçue sur camera/image_raw')
         age = time.monotonic() - self.last_image_time
-        if age > MAX_FRAME_AGE_S:
+        if age > self.cfg.max_frame_age_s:
             return self.fail(f'dernière image vieille de {age:.1f} s : caméra arrêtée ?')
 
         msg = self.last_image
@@ -209,7 +186,7 @@ class ObjectDetector(Node):
             return self.fail(str(error))
 
         start = time.monotonic()
-        detections = self.detector.detect(bgr, self.confidence, self.nms)
+        detections = self.detector.detect(bgr, self.cfg.confidence_threshold, self.cfg.nms_threshold)
         elapsed = time.monotonic() - start
         summary = ', '.join(
             f"{d['label']} ({d['confidence']:.2f})" for d in detections) or 'aucun objet reconnu'

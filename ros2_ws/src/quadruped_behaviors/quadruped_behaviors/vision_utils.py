@@ -58,14 +58,14 @@ def image_to_bgr(encoding, height, width, step, data):
 class SsdMobilenetDetector:
     """Réseau SSD MobileNet v3 (COCO, 80 classes) exécuté par OpenCV DNN sur le CPU."""
 
-    def __init__(self, weights_path, config_path, input_size=320):
+    def __init__(self, weights_path, config_path, input_size, mean, divisor, swap_rb):
         self.model = cv2.dnn_DetectionModel(weights_path, config_path)
         self.model.setInputSize(input_size, input_size)
-        self.model.setInputScale(1.0 / 127.5)
-        self.model.setInputMean((127.5, 127.5, 127.5))
-        self.model.setInputSwapRB(True)
+        self.model.setInputScale(1.0 / divisor)
+        self.model.setInputMean((mean, mean, mean))
+        self.model.setInputSwapRB(swap_rb)
 
-    def detect(self, bgr, confidence_threshold=0.5, nms_threshold=0.4):
+    def detect(self, bgr, confidence_threshold, nms_threshold):
         """Renvoyer une liste de dicts {label, confidence, box=[x, y, w, h]}."""
         class_ids, scores, boxes = self.model.detect(
             bgr, confThreshold=confidence_threshold, nmsThreshold=nms_threshold)

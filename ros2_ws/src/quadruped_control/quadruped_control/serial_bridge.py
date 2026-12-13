@@ -5,6 +5,7 @@ import threading
 import time
 
 import rclpy
+from quadruped_control.robot_config import settings
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
@@ -19,14 +20,14 @@ def read_from_arduino(ser, node, stop_event):
     while not stop_event.is_set() and rclpy.ok():
         try:
             # Une lecture peut finir sur timeout avant le saut de ligne.
-            chunk = ser.read_until(b'\n', size=4096)
+            chunk = ser.read_until(b'\n', size=node.cfg.max_line_bytes)
             if stop_event.is_set() or not rclpy.ok():
                 break
             if not chunk:
                 continue
             if not discard_line:
                 pending.extend(chunk)
-                if len(pending) > 4096:
+                if len(pending) > node.cfg.max_line_bytes:
                     pending.clear()
                     discard_line = True
                     node.get_logger().warning('Ligne série trop longue : ignorée.')
@@ -55,18 +56,14 @@ class SerialBridge(Node):
 
     def __init__(self):
         super().__init__('serial_bridge')
+        self.cfg = settings(self, 'serial_bridge')
         self.stop_requested = False
         self.ser = None
-        self.declare_parameter('serial_port', '/dev/ttyUSB0')
-        self.declare_parameter('baud_rate', 115200)
-        self.declare_parameter('imu_frame_id', 'imu_link')
-        # getVector(VECTOR_GYROSCOPE) du BNO055 renvoie des degrés/s.
-        self.declare_parameter('gyro_in_degrees', True)
-        self.imu_frame_id = self.get_parameter('imu_frame_id').value
-        self.gyro_in_degrees = self.get_parameter('gyro_in_degrees').value
-        self.imu_publisher = self.create_publisher(Imu, 'imu/data', 10)
+        self.imu_frame_id = self.cfg.imu_frame_id
+        self.gyro_in_degrees = self.cfg.gyro_in_degrees
+        self.imu_publisher = self.create_publisher(Imu, self.cfg.topics.imu, self.cfg.imu_depth)
         self.subscription = self.create_subscription(
-            String, 'command', self.listener_callback, 10)
+            String, self.cfg.topics.command, self.listener_callback, self.cfg.command_depth)
 
     def listener_callback(self, msg):
         """Conserver les commandes et le comportement de quit existants."""
@@ -145,26 +142,27 @@ def main(args=None):
         try:
             # Le verrou exclusif évite deux instances du bridge sur le même port.
             ser = serial.Serial(
-                port, baud_rate, timeout=1, write_timeout=1, exclusive=True)
+                port, baud_rate, timeout=node.cfg.read_timeout_s,
+                write_timeout=node.cfg.write_timeout_s, exclusive=True)
         except serial.SerialException as error:
             node.get_logger().error(f'Ouverture de {port} impossible : {error}')
             return
 
-        time.sleep(2)
+        time.sleep(node.cfg.startup_delay_s)
         node.ser = ser
         reader_thread = threading.Thread(
             target=read_from_arduino, args=(ser, node, stop_event), daemon=True)
         reader_thread.start()
         node.get_logger().info(
             f'Arduino connecté sur {port}. Commandes : start, stand, stop, status, '
-            'quit. IMU publiée sur imu/data.')
+            f'quit. IMU publiée sur {node.cfg.topics.imu}.')
         while rclpy.ok() and not node.stop_requested:
-            rclpy.spin_once(node, timeout_sec=0.1)
+            rclpy.spin_once(node, timeout_sec=node.cfg.spin_timeout_s)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         stop_event.set()
-        # timeout=1 borne l'attente de lecture ; plus de publication après join.
+        # Le délai série borne l'attente de lecture ; plus de publication après join.
         if reader_thread is not None:
             reader_thread.join()
         try:

@@ -1,24 +1,182 @@
-# Chaque bloc porte le nom du nœud qui recevra ses paramètres.
+# QUAD_NAV  |  Raspberry Pi uniquement • réglages lus au démarrage
+# Aperçu sans matériel : ros2 launch quadruped_control robot.launch.py preview:=true
+# Démarrage normal :     ros2 launch quadruped_control robot.launch.py
+# Aucun ordre de marche au lancement. L'Arduino gère lui-même son redressement.
+# true / false sans guillemets. Garder les décimales (1.0) pour les nombres réels.
+
+# 1. QUELS NŒUDS DÉMARRER ?
+startup:
+  ros__parameters:
+    use_serial: true        # Bridge Arduino, commandes et publication IMU
+    use_camera: true
+    use_web_video: true
+    use_lidar: false        # Vérifier le port du C1 avant activation
+    use_imu_web: false      # Courbes IMU
+    use_lidar_web: false    # Vue LiDAR
+    use_behaviors: false    # Interrupteur général des trois traitements pour robot.launch.py
+    # behaviors.launch.py lance directement les traitements cochés ci-dessous.
+    # Ne pas lancer les deux groupes de comportements en parallèle.
+    use_imu: true           # Détection d'événements IMU
+    use_lidar_guard: true   # Demande stand en marche si obstacle confirmé
+    use_detection: true     # Vision sur demande, pause puis reprise possibles
+
+# 2. COMMANDES ET CAPTEURS
+# Le clavier se lance dans son propre terminal avec ros2 run quadruped_control command_emit.
+command_publisher:
+  ros__parameters:
+    quit_ack_timeout_s: 2.0
+    command_depth: 10
+
 serial_bridge:
   ros__parameters:
     serial_port: "/dev/ttyUSB0"
     baud_rate: 115200
     imu_frame_id: "imu_link"
-    # true si l'Arduino transmet les vitesses angulaires en degrés/s.
-    gyro_in_degrees: true
+    gyro_in_degrees: true    # Conversion degrés/s vers rad/s côté Pi
+    read_timeout_s: 1.0
+    write_timeout_s: 1.0
+    startup_delay_s: 2.0     # Attente après ouverture, pas un acquittement Arduino
+    spin_timeout_s: 0.1
+    max_line_bytes: 4096
+    imu_depth: 10
+    command_depth: 10
 
 camera:
   ros__parameters:
     camera: 0
-    # Résolution des images publiées dans ROS.
     width: 640
     height: 480
-    # Mode capteur déjà testé : évite le recadrage du mode 640x480.
     sensor_mode: "1640:1232"
     orientation: 180
+    # Cadence libre par défaut. Si le pilote le permet, décommenter pour 20 Hz (µs).
+    # FrameDurationLimits: [50000, 50000]
 
+sllidar_node:
+  ros__parameters:
+    channel_type: "serial"
+    serial_port: "/dev/ttyUSB1"
+    serial_baudrate: 460800
+    frame_id: "laser_frame"
+    inverted: false
+    angle_compensate: true
+    scan_mode: "Standard"
+
+# 3. COMPORTEMENTS • seulement si les nœuds correspondants sont lancés
+imu_monitor:
+  ros__parameters:
+    # Par défaut : alerter uniquement. ATTENTION, stop coupe le couple des moteurs.
+    stop_on_fall: false
+    stand_on_impact: false
+    stand_on_stuck: false
+    up_axis: "+z"
+    forward_axis: "+x"
+    gravity_time_constant: 0.5   # s
+    min_gravity: 1.0             # m/s², verticale inconnue en dessous
+    max_gap_s: 0.5
+    still_gyro_rad_s: 0.2
+    gyro_bias_time_constant: 5.0 # s
+    fall_tilt_deg: 60.0
+    fall_duration: 0.5           # s
+    recover_tilt_deg: 30.0
+    recover_duration: 1.0        # s
+    impact_threshold: 20.0       # m/s²
+    impact_cooldown: 1.0         # s
+    impact_ignore_vertical: true
+    drift_threshold_deg: 15.0
+    drift_reset_ratio: 0.5
+    stuck_rms_threshold: 0.3     # m/s²
+    stuck_window: 3.0            # s
+    stuck_grace: 2.0             # s
+    stuck_min_coverage: 0.8      # fraction de fenêtre nécessaire
+    stuck_reset_ratio: 2.0
+    imu_depth: 50
+    command_depth: 10
+    event_depth: 10
+
+obstacle_stop:
+  ros__parameters:
+    stop_distance: 1.0           # m depuis le LiDAR, demande stand
+    min_valid_range: 0.15        # m, ignorer le corps du robot
+    forward_angle_deg: 0.0
+    front_half_angle_deg: 45.0   # secteur ±45°
+    consecutive_scans: 2
+    scan_depth: 1
+    command_depth: 10
+    distance_depth: 10
+
+object_detector:
+  ros__parameters:
+    trigger_word: "detect"       # ou service /detect_objects
+    pause_while_walking: true    # stand avant analyse en marche
+    resume_after_detection: true # reprise automatique possible même après échec
+    settle_time: 1.0             # s après demande stand
+    max_frame_age_s: 2.0         # âge depuis la réception locale
+    fresh_frame_timeout_s: 2.0
+    pause_poll_s: 0.1
+    annotated_period_s: 1.0      # republication de la dernière image annotée
+    confidence_threshold: 0.5
+    nms_threshold: 0.4
+    input_size: 320              # pixels, entrée carrée
+    model_dir: "~/models/ssd_mobilenet_v3"
+    weights_file: "frozen_inference_graph.pb"
+    config_file: "ssd_mobilenet_v3_large_coco_2020_01_14.pbtxt"
+    input_mean: 127.5
+    input_divisor: 127.5
+    swap_rb: true
+    save_dir: "~/detections"     # "" désactive l'écriture des JPEG
+    image_depth: 5
+    annotated_depth: 1
+    command_depth: 10
+    result_depth: 10
+
+# 4. AFFICHAGE SUR LE MAC • périodes d'affichage indépendantes des capteurs
 web_video_server:
   ros__parameters:
     port: 8080
-    # Profil d'abonnement compatible avec les images de la caméra.
     default_qos_profile: "sensor_data"
+
+lidar_subscriber:
+  ros__parameters:
+    port: 8081
+    bind_address: "0.0.0.0"
+    refresh_ms: 100
+    view_range_m: 5.0           # étendue ±5 m
+    point_size: 3
+    scan_depth: 1
+
+imu_subscriber:
+  ros__parameters:
+    port: 8082
+    bind_address: "0.0.0.0"
+    refresh_ms: 100             # lecture ROS et intervalle entre requêtes web
+    stale_s: 1.0
+    window_s: 10.0
+    plot_gap_s: 0.5
+    request_timeout_ms: 1500
+    imu_depth: 1
+
+# 5. INTERFACES ROS • les sondes du banc lisent aussi ces noms
+# Noms relatifs à la racine du robot. Les pilotes externes doivent être lancés ici
+# pour reprendre automatiquement les changements de nom de scan et image.
+interfaces:
+  ros__parameters:
+    command: "command"
+    imu: "imu/data"
+    scan: "scan"
+    image: "camera/image_raw"
+    events: "robot/events"
+    distance: "obstacle/distance"
+    detections: "camera/detections"
+    annotated: "camera/detections/image"
+    detect_service: "detect_objects"
+
+# 6. BANC DE MESURE • valeurs par défaut, aucune sonde lancée automatiquement
+bench:
+  ros__parameters:
+    seconds: 60
+    warmup: 10
+    repeat: 1
+    trace: false
+    network_interface: "wlan0"
+    camera_hz: [10, 15, 20, 25, 30]   # balayage.py uniquement
+    gap_factor: 1.5                   # repère exploratoire × période médiane

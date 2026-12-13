@@ -1,4 +1,5 @@
 import rclpy
+from quadruped_control.robot_config import settings
 from rclpy.node import Node
 from rclpy.duration import Duration
 from std_msgs.msg import String
@@ -6,8 +7,9 @@ from std_msgs.msg import String
 class CommandPublisher(Node):
     def __init__(self):
         super().__init__('command_publisher')
+        self.cfg = settings(self, 'command_publisher')
         # Publie les commandes texte sur le topic ROS command.
-        self.publisher_ = self.create_publisher(String, 'command', 10)
+        self.publisher_ = self.create_publisher(String, self.cfg.topics.command, self.cfg.command_depth)
 
     def publish_command(self, command):
         """Publier le texte saisi, sans communiquer directement avec l'Arduino."""
@@ -34,8 +36,8 @@ def main(args=None):
                 # Attend la livraison ROS avant de détruire le publisher.
                 if node.publisher_.get_subscription_count() == 0:
                     node.get_logger().warning('Aucun récepteur ROS connecté : fermeture distante non confirmée.')
-                elif not node.publisher_.wait_for_all_acked(Duration(seconds=2)):
-                    node.get_logger().warning('Livraison de quit non confirmée après 2 secondes.')
+                elif not node.publisher_.wait_for_all_acked(Duration(seconds=node.cfg.quit_ack_timeout_s)):
+                    node.get_logger().warning('Livraison de quit non confirmée avant expiration du délai.')
                 break
 
             # Une ligne vide ne doit pas produire de message.
