@@ -220,7 +220,17 @@ float lastRef[4][2] = {
   {STAND_X, STAND_Y}
 };
 
-int phaseIdx = 0;
+// Four substeps per original sample, without changing the motor update rate.
+const int SUBSTEPS = 4;
+const int CYCLE_TICKS = N_CYC * SUBSTEPS;
+const unsigned long REMOTE_TIMEOUT_MS = 750;
+int phaseTick = 0;
+int remoteLevel = 0;  // 0 = legacy commands, otherwise 1..7
+unsigned long lastRemoteMs = 0;
+bool gaitReady = false;
+bool limitedThisTick = false;
+unsigned long gaitUpdates = 0;
+unsigned long limitedUpdates = 0;
 unsigned long nextLoopMs = 0;
 unsigned long lastStatusMs = 0;
 bool hardwareReady = false;
@@ -320,10 +330,16 @@ void sendStatus(bool includeMotorRead) {
   CMD_SERIAL.print(",torque=");
   CMD_SERIAL.print(torqueEnabled ? 1 : 0);
   CMD_SERIAL.print(",phase=");
-  CMD_SERIAL.print(phaseIdx);
+  CMD_SERIAL.print(phaseTick / SUBSTEPS);
   CMD_SERIAL.print(",ncyc=");
   CMD_SERIAL.print(N_CYC);
 
+  CMD_SERIAL.print(",remote_level=");
+  CMD_SERIAL.print(remoteLevel);
+  CMD_SERIAL.print(",updates=");
+  CMD_SERIAL.print(gaitUpdates);
+  CMD_SERIAL.print(",limited=");
+  CMD_SERIAL.print(limitedUpdates);
   printLegStatusField(LEG_FR);
   printLegStatusField(LEG_FL);
   printLegStatusField(LEG_RR);
@@ -640,9 +656,8 @@ bool forwardKinematics(float theta2, float a, float &x, float &y) {
 // =====================================================
 // Trajectory and controller functions
 // =====================================================
-void getCycleReferenceByIndex(int idx, float &refX, float &refY) {
-  idx = idx % N_CYC;
-  if (idx < 0) idx += N_CYC;
+void getCycleReferenceByIndex(int tick, float &refX, float &refY) {
+  const float idx = (tick % CYCLE_TICKS) / (float)SUBSTEPS;
 
   float T_cycle = 1.0f / FREQ;
   float t = ((float)idx) * TS;
@@ -670,6 +685,7 @@ void computeAction(float refX, float refY, float prevAction[2]) {
 
   for (int i = 0; i < 2; i++) {
     float delta = target[i] - prevAction[i];
+    if (fabsf(delta) > MAX_DELTA_ANGLE) limitedThisTick = true;
     delta = clampFloat(delta, -MAX_DELTA_ANGLE, MAX_DELTA_ANGLE);
     prevAction[i] = prevAction[i] + delta;
   }
@@ -688,7 +704,7 @@ bool verifyAllReferences() {
     return false;
   }
 
-  for (int k = 0; k < N_CYC; k++) {
+  for (int k = 0; k < CYCLE_TICKS; k++) {
     float x, y;
     getCycleReferenceByIndex(k, x, y);
 
@@ -775,10 +791,12 @@ void setMode(RunMode newMode, const char* reason) {
     return;
   }
 
+  remoteLevel = 0;
+  gaitUpdates = limitedUpdates = 0;
   mode = newMode;
 
   if (mode == MODE_STANDING) {
-    phaseIdx = 0;
+    phaseTick = 0;
   }
 
   sendModeState(reason);
@@ -798,8 +816,35 @@ void toggleWalkStand() {
   }
 }
 
+void checkRemoteTimeout() {
+  if (remoteLevel && millis() - lastRemoteMs >= REMOTE_TIMEOUT_MS) {
+    setMode(MODE_STANDING, "remote_timeout");
+  }
+}
+
 void handleCommand(char* cmd) {
   uppercaseInPlace(cmd);
+  checkRemoteTimeout();
+  if (strcmp(cmd, "KEEP") == 0) {
+    // A delayed heartbeat must never start or resume motion.
+    if (remoteLevel) lastRemoteMs = millis();
+    return;
+  }
+  if ((cmd[0] == 'F' || cmd[0] == 'R') && cmd[1] >= '1' &&
+      cmd[1] <= '7' && cmd[2] == 0) {
+    const int level = cmd[1] - '0';
+    const RunMode direction = cmd[0] == 'F' ? MODE_WALKING : MODE_WALKING_BACKWARD;
+    if (!gaitReady || !hardwareReady || mode == MODE_STOPPED ||
+        (remoteLevel == 0 && (mode != MODE_STANDING || level != 1)) ||
+        (remoteLevel && (mode != direction || abs(level - remoteLevel) > 1))) {
+      sendLine("ERR,remote_transition_refused");
+      return;
+    }
+    setMode(direction, "remote");
+    remoteLevel = level;
+    lastRemoteMs = millis();
+    return;
+  }
 
   if (strcmp(cmd, "W") == 0 || strcmp(cmd, "WALK") == 0 || strcmp(cmd, "START") == 0) {
     setMode(MODE_WALKING, "uart2_command");
@@ -815,6 +860,7 @@ void handleCommand(char* cmd) {
     toggleWalkStand();
   }
   else if (strcmp(cmd, "Q") == 0 || strcmp(cmd, "QUIT") == 0 || strcmp(cmd, "DISABLE") == 0 || strcmp(cmd, "STOP") == 0) {
+    remoteLevel = 0;
     mode = MODE_STOPPED;
     safeCleanup();
     sendModeState("uart2_quit");
@@ -943,16 +989,18 @@ void setup() {
     return;
   }
 
-  phaseIdx = 0;
+  phaseTick = 0;
   nextLoopMs = millis();
   lastStatusMs = millis();
 
+  gaitReady = true;
   sendModeState("ready");
   sendLine("CMDS,WALK/W/START,BACK/B/BACKWARD/REVERSE,STAND/S,TOGGLE/T/SPACE,QUIT/Q/STOP/DISABLE,STATUS/STATE?/PING/SCAN,HELP");
 }
 
 void loop() {
   pollCommandSerial();
+  checkRemoteTimeout();
 
   if (mode == MODE_STOPPED || !hardwareReady) {
     digitalWrite(LED_BUILTIN, LOW);
@@ -964,16 +1012,18 @@ void loop() {
 
   if ((long)(nowMs - nextLoopMs) >= 0) {
     nextLoopMs += TS_MS;
+    limitedThisTick = false;
 
     if (isWalking()) {
       // Traverse the same cycle in reverse, preserving all leg offsets.
-      const int step = (mode == MODE_WALKING) ? 1 : -1;
-      phaseIdx = (phaseIdx + step + N_CYC) % N_CYC;
+      const int speed = remoteLevel ? remoteLevel : SUBSTEPS;
+      const int step = mode == MODE_WALKING ? speed : -speed;
+      phaseTick = (phaseTick + step + CYCLE_TICKS) % CYCLE_TICKS;
 
-      int idxFR = (phaseIdx + SHIFT_FR) % N_CYC;
-      int idxFL = (phaseIdx + SHIFT_FL) % N_CYC;
-      int idxRR = (phaseIdx + SHIFT_RR) % N_CYC;
-      int idxRL = (phaseIdx + SHIFT_RL) % N_CYC;
+      int idxFR = phaseTick + SUBSTEPS * SHIFT_FR;
+      int idxFL = phaseTick + SUBSTEPS * SHIFT_FL;
+      int idxRR = phaseTick + SUBSTEPS * SHIFT_RR;
+      int idxRL = phaseTick + SUBSTEPS * SHIFT_RL;
 
       getCycleReferenceByIndex(idxFR, lastRef[LEG_FR][0], lastRef[LEG_FR][1]);
       getCycleReferenceByIndex(idxFL, lastRef[LEG_FL][0], lastRef[LEG_FL][1]);
@@ -982,7 +1032,7 @@ void loop() {
     }
     else {
       // STANDING: hold all feet at standing point and reset gait phase.
-      phaseIdx = 0;
+      phaseTick = 0;
       for (int leg = 0; leg < 4; leg++) {
         lastRef[leg][0] = STAND_X;
         lastRef[leg][1] = STAND_Y;
@@ -996,7 +1046,9 @@ void loop() {
     writeAllLegsRad();
 
     if (isWalking()) {
-      digitalWrite(LED_BUILTIN, (phaseIdx % 10) < 5 ? HIGH : LOW);
+      ++gaitUpdates;
+      if (limitedThisTick) ++limitedUpdates;
+      digitalWrite(LED_BUILTIN, ((phaseTick / SUBSTEPS) % 10) < 5 ? HIGH : LOW);
     } else {
       digitalWrite(LED_BUILTIN, HIGH);
     }

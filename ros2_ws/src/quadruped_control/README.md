@@ -368,3 +368,34 @@ python3 -m unittest discover -s test -p 'test_gps.py' -v
   du module, et l'âge de la position n'est pas connu. L'horodatage est celui de
   réception sur le Pi.
 - Pas encore intégré au launch commun `robot.launch.py`.
+
+## Télécommande à deux flèches
+
+Flasher le firmware Mega de la même version et reconstruire les paquets ROS du Pi.
+Sur banc stabilisé, vérifier que le bridge est connecté et que le Mega indique
+`STANDING,ready=1,torque=1`. Utiliser un seul pilote manuel à la fois.
+Dans un terminal SSH avec le workspace chargé, lancer
+`ros2 run quadruped_control telecommande`. Aucun lancement automatique.
+
+- ↑ ajoute un palier, ↓ en retire un. Le recul utilise les valeurs négatives.
+- Faire des pressions brèves espacées d’au moins 0,6 s. Au passage par zéro,
+  attendre l’immobilité avant une nouvelle pression. Le terminal SSH ne signale
+  pas les relâchements, donc éviter les appuis prolongés.
+- Espace demande `stand`. Q demande `stand` et ferme la télécommande. Le couple
+  reste actif. Relâcher une touche conserve le palier jusqu’au délai d’inactivité.
+- Un arrêt reçu sur le topic remet la télécommande à zéro. Après une pause
+  caméra, la marche télécommandée ne reprend pas automatiquement.
+
+Le bloc `telecommande` de `config/robot.yaml` règle la limite (1 à 7) et les délais.
+La consigne augmente de 0,5 Hz par palier, dans les deux sens. Le palier 4
+correspond au cycle historique de 2 Hz. Les paliers 5 à 7 sont expérimentaux.
+À 3,5 Hz la limitation articulaire de 240°/s déforme la trajectoire.
+Valider d’abord les petits paliers sur support. Le statut du Mega indique
+`remote_level` (valeur absolue), le sens dans `mode`, et les mises à jour limitées
+(`limited`) sur le total (`updates`) depuis la dernière commande de mouvement.
+
+Après 10 s sans action acceptée, le Pi demande `stand`. En mode télécommandé,
+le Mega revient à `stand` si les messages de maintien cessent pendant 750 ms.
+Un SSH figé peut laisser tourner le nœud sur le Pi. Ces délais ne remplacent
+pas un arrêt physique. Le LiDAR n’intervient que si son pilote et son comportement
+sont actifs. L’affichage clavier indique la demande, pas une confirmation du Mega.

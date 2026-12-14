@@ -41,6 +41,8 @@ class ConfigTests(unittest.TestCase):
         for name, changes in [
                 ('object_detector', dict(nms_threshold=1.1)),
                 ('object_detector', dict(trigger_word='STOP')),
+                ('object_detector', dict(trigger_word='R7')),
+                ('telecommande', dict(max_level=8)),
                 ('obstacle_stop', dict(consecutive_scans=0)),
                 ('imu_monitor', dict(stop_on_fall='false')),
                 ('imu_monitor', dict(up_axis='-x', forward_axis='+x')),

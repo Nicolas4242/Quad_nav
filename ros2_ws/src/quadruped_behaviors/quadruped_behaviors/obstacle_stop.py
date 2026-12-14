@@ -10,6 +10,7 @@ import math
 
 import rclpy
 from quadruped_control.robot_config import settings
+from quadruped_control.remote import REVERSE, REMOTE
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -18,7 +19,7 @@ from std_msgs.msg import Float32, String
 
 from quadruped_behaviors.obstacle_logic import ObstacleGuard, closest_in_sector, wrap_angle
 
-WALK_COMMANDS = {'start', 'back'}
+WALK_COMMANDS = {'start', 'back', *REMOTE}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
 
 
@@ -49,7 +50,7 @@ class ObstacleStop(Node):
     def command_callback(self, msg):
         command = msg.data.strip().lower()
         if command in WALK_COMMANDS:
-            sector = self.forward_angle + (math.pi if command == 'back' else 0.0)
+            sector = self.forward_angle + (math.pi if command in ('back', *REVERSE) else 0.0)
             if sector != self.sector:
                 self.guard.reset()
                 self.sector = sector

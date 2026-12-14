@@ -6,6 +6,7 @@ import time
 
 import rclpy
 from quadruped_control.robot_config import settings
+from quadruped_control.remote import REMOTE
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
@@ -52,7 +53,7 @@ def read_from_arduino(ser, node, stop_event):
 class SerialBridge(Node):
     """Envoyer les commandes et publier l'IMU depuis la même liaison."""
 
-    VALID_COMMANDS = {'start', 'back', 'stand', 'stop', 'status'}
+    VALID_COMMANDS = {'start', 'back', 'stand', 'stop', 'status', 'keep', *REMOTE}
 
     def __init__(self):
         super().__init__('serial_bridge')
@@ -89,7 +90,7 @@ class SerialBridge(Node):
         if command == 'quit':
             self.get_logger().info('Commande stand envoyée : fermeture du bridge.')
             self.stop_requested = True
-        else:
+        elif command != 'keep':
             self.get_logger().info(f'Commande envoyée : "{command}"')
 
     def handle_serial_line(self, line):

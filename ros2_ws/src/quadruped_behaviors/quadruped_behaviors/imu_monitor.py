@@ -9,6 +9,7 @@ from dataclasses import fields
 
 import rclpy
 from quadruped_control.robot_config import settings
+from quadruped_control.remote import REMOTE
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from sensor_msgs.msg import Imu
@@ -16,7 +17,7 @@ from std_msgs.msg import String
 
 from quadruped_behaviors.imu_logic import ImuEventDetector, ImuThresholds
 
-WALK_COMMANDS = {'start', 'back'}
+WALK_COMMANDS = {'start', 'back', *REMOTE}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
 
 

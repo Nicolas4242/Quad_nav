@@ -30,6 +30,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'telecommande = quadruped_control.telecommande:main',
             'command_emit = quadruped_control.command_emit:main',
             'serial_bridge = quadruped_control.serial_bridge:main',
             'reception_gyroscope = quadruped_control.reception_gyroscope:main',

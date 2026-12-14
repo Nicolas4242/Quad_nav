@@ -19,6 +19,7 @@ import time
 import cv2
 import rclpy
 from quadruped_control.robot_config import settings
+from quadruped_control.remote import REMOTE
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -29,7 +30,7 @@ from std_srvs.srv import Trigger
 from quadruped_behaviors.vision_utils import (
     SsdMobilenetDetector, draw_detections, image_to_bgr)
 
-WALK_COMMANDS = {'start', 'back'}
+WALK_COMMANDS = {'start', 'back', *REMOTE}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
 
 
@@ -131,7 +132,7 @@ class ObjectDetector(Node):
             return self.fail('modèle non chargé (voir le journal au démarrage)')
 
         self.busy = True
-        self.resume_after = self.cfg.resume_after_detection
+        self.resume_after = self.cfg.resume_after_detection and self.walk_command not in REMOTE
         self.send_command('stand')
         self.walking = False
         self.settled_at = time.monotonic() + self.cfg.settle_time

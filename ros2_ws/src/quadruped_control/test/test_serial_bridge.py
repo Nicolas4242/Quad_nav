@@ -130,6 +130,12 @@ class SerialBridgeTests(unittest.TestCase):
         msg = self.node.imu_publisher.publish.call_args.args[0]
         self.assertEqual(msg.linear_acceleration.z, 2.0)
 
+    def test_remote_commands(self):
+        for command in ('F1', 'f4', 'r1', 'r4', 'keep', 'f8', 'r0', 'f1 stand'):
+            self.node.listener_callback(SimpleNamespace(data=command))
+        self.assertEqual([call.args[0] for call in self.node.ser.write.call_args_list],
+                         [b'f1\n', b'f4\n', b'r1\n', b'r4\n', b'keep\n'])
+
     def test_commands_and_invalid_command(self):
         for command in [' START ', ' BACK ', 'stand', 'stop', 'status']:
             self.node.listener_callback(SimpleNamespace(data=command))

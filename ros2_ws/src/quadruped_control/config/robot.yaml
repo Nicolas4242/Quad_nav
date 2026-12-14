@@ -22,6 +22,14 @@ startup:
 
 # 2. COMMANDES ET CAPTEURS
 # Le clavier se lance dans son propre terminal avec ros2 run quadruped_control command_emit.
+telecommande:
+  ros__parameters:
+    command_depth: 10
+    max_level: 7        # 1 à 7, palier 4 = 2 Hz, 7 = 3,5 Hz (expérimental)
+    repeat_gap_s: 0.6   # délai entre deux pressions dans le même sens
+    heartbeat_s: 0.15   # surveillance Arduino, délai limite de 750 ms
+    idle_s: 10.0        # retour à stand sans action clavier
+
 command_publisher:
   ros__parameters:
     quit_ack_timeout_s: 2.0

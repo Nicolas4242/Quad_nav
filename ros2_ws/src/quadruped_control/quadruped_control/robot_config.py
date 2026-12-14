@@ -7,6 +7,8 @@ from types import SimpleNamespace
 
 import yaml
 
+from quadruped_control.remote import REMOTE
+
 
 def default_file():
     override = os.getenv('QUAD_NAV_CONFIG')
@@ -35,6 +37,7 @@ SCHEMA = {
     'startup': {
         bool: 'use_serial use_camera use_web_video use_lidar use_imu_web use_lidar_web use_behaviors use_imu use_lidar_guard use_detection',
     },
+    'telecommande': {int: 'command_depth max_level', float: 'repeat_gap_s heartbeat_s idle_s'},
     'command_publisher': {
         int: 'command_depth',
         float: 'quit_ack_timeout_s',
@@ -136,8 +139,11 @@ def validate(name, values):
         if (any(a not in ('x', 'y', 'z', '+x', '+y', '+z', '-x', '-y', '-z') for a in axes)
                 or axes[0][-1] == axes[1][-1] or not p.recover_tilt_deg < p.fall_tilt_deg <= 180):
             raise ValueError('imu_monitor : vérifier les axes et les inclinaisons')
+    if name == 'telecommande' and (p.max_level > 7 or not 0.1 <= p.heartbeat_s <= 0.25
+                                    or not 0.3 <= p.repeat_gap_s < p.idle_s):
+        raise ValueError('telecommande : vérifier les délais du clavier et du maintien')
     if name == 'object_detector' and p.trigger_word.strip().lower() in (
-            'start', 'back', 'stand', 'stop', 'status', 'quit'):
+            'start', 'back', 'stand', 'stop', 'status', 'quit', 'keep', *REMOTE):
         raise ValueError('trigger_word réservé au bridge')
     return p
 
