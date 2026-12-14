@@ -31,6 +31,7 @@ setup(
             'imu_monitor = quadruped_behaviors.imu_monitor:main',
             'obstacle_stop = quadruped_behaviors.obstacle_stop:main',
             'object_detector = quadruped_behaviors.object_detector:main',
+            'slam_mapper = quadruped_behaviors.slam_mapper:main',
         ],
     },
 )
