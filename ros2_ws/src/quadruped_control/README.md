@@ -227,7 +227,8 @@ pas imprimées systématiquement par le bridge.
 
 ## Commandes et arrêt
 
-- `start`, `stand`, `stop`, `status` : même transmission texte qu'avant.
+- `start` avance et `back` recule avec le firmware Mega mis à jour. Passer par `stand` et attendre l’immobilité avant de changer de sens. Vérifier le dégagement arrière. Le LiDAR est optionnel.
+- `stand`, `stop` et `status` restent inchangés.
 - `quit` : envoie `stand`, attend la fin de l'écriture avec `flush()`, puis ferme
   le bridge. Cela n'attend pas de confirmation Arduino ni la fin du mouvement.
 - `Ctrl+C` : ferme le bridge sans envoyer de commande, comme auparavant.

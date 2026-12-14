@@ -1,6 +1,6 @@
 # Quad_nav · Diagnostics avancés
 
-[Retour aux deux tests rapides](README_DIAGNOSTICS.md)
+[Retour aux deux tests rapides](bench_capteurs/README.md)
 
 ## Que peut-on valider aujourd’hui ?
 

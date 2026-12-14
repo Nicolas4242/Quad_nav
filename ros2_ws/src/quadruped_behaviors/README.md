@@ -30,7 +30,7 @@ Le pilote LiDAR doit publier `/scan`, comme pour `reception_lidar`.
 Terminal B : `ros2 launch quadruped_behaviors behaviors.launch.py`
 (options `use_imu:=false`, `use_lidar:=false`, `use_detection:=false`).
 
-Terminal C : `ros2 run quadruped_control command_emit`, puis `start`, `stand`,
+Terminal C : `ros2 run quadruped_control command_emit`, puis `start`, `back`, `stand`,
 `detect`, etc.
 
 Pour suivre les événements : `ros2 topic echo /robot/events`.
@@ -38,14 +38,14 @@ Pour suivre les événements : `ros2 topic echo /robot/events`.
 ## `imu_monitor` : chute, choc, déviation, blocage
 
 La gravité est séparée du mouvement par un filtre passe-bas (0,5 s). Le nœud
-sait si le robot doit marcher en suivant `/command` (`start` → marche ;
+sait si le robot doit marcher en suivant `/command` (`start` ou `back` → marche,
 `stand`, `stop`, `quit` → arrêt).
 
 | Événement | Règle par défaut |
 |---|---|
 | `FALL` | inclinaison > 60° pendant 0,5 s ; `RECOVERED` quand < 30° pendant 1 s |
 | `IMPACT` | accélération horizontale hors gravité > 20 m/s², avec la direction de la poussée |
-| `DRIFT_LEFT` / `DRIFT_RIGHT` | rotation cumulée autour de la verticale > 15° depuis le dernier `start` |
+| `DRIFT_LEFT` / `DRIFT_RIGHT` | rotation cumulée autour de la verticale > 15° depuis la dernière commande de marche |
 | `STUCK` | marche commandée, mais RMS de l'accélération avant < 0,3 m/s² sur 3 s |
 
 Le biais du gyroscope est appris quand le robot est immobile, puis retiré
@@ -72,6 +72,7 @@ désactivée sur un robot non soutenu.
 
 Le bloc `obstacle_stop` du YAML regroupe la distance d’arrêt, le secteur,
 le montage du LiDAR, la portée minimale et le nombre de scans consécutifs.
+Avec `back`, le secteur surveillé pivote de 180° et la distance publiée concerne l’arrière jusqu’au prochain `start`. Vérifier que le LiDAR voit cette zone. Un secteur sans mesure valide ne déclenche aucun arrêt.
 
 Après une modification, relancer le nœud (reconstruire d'abord si le package
 n'a pas été construit avec `--symlink-install`). Pour un essai ponctuel :
@@ -93,10 +94,10 @@ grâce à OpenCV DNN.
 
 **Si le robot marche**, le nœud envoie `stand`, attend `settle_time` (1 s)
 que le robot soit immobile, analyse une image reçue après cette attente, puis
-renvoie `start` si `resume_after_detection` est actif (même après échec possible). Si `stand`, `stop` ou `quit` arrive pendant la pause, la marche
+renvoie la commande initiale (`start` ou `back`) si `resume_after_detection` est actif (même après échec possible). Si `stand`, `stop` ou `quit` arrive pendant la pause, la marche
 n'est pas relancée. Le service répond dès l'arrêt ; le résultat arrive ensuite
 sur `/camera/detections`. Désactivable avec `pause_while_walking: false`.
-Comme `imu_monitor` voit passer ce `start`, il remet son cap à zéro.
+Comme `imu_monitor` voit passer cette commande, il remet son cap à zéro.
 
 `serial_bridge` affichera « Commande refusée : detect » : c'est normal, car
 ce mot n'est pas destiné à l'Arduino et il n'est pas envoyé.

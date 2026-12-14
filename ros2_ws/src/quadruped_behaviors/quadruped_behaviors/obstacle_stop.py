@@ -1,7 +1,7 @@
 """Arrêter la marche quand un obstacle est trop proche du LiDAR.
 
 Le nœud lit /scan (pilote LiDAR) et /command. Pendant la marche, si un point de
-la zone avant est plus proche que stop_distance sur consecutive_scans relevés
+la zone dans le sens de marche est plus proche que stop_distance sur consecutive_scans relevés
 consécutifs, il publie 'stand' sur /command ; serial_bridge le transmet à
 l'Arduino comme une commande tapée dans command_emit.
 """
@@ -18,7 +18,7 @@ from std_msgs.msg import Float32, String
 
 from quadruped_behaviors.obstacle_logic import ObstacleGuard, closest_in_sector, wrap_angle
 
-WALK_COMMANDS = {'start'}
+WALK_COMMANDS = {'start', 'back'}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
 
 
@@ -31,6 +31,7 @@ class ObstacleStop(Node):
         stop_distance = self.cfg.stop_distance
         self.half_width = math.radians(self.cfg.front_half_angle_deg)
         self.forward_angle = math.radians(self.cfg.forward_angle_deg)
+        self.sector = self.forward_angle
         self.min_valid_range = self.cfg.min_valid_range
         self.guard = ObstacleGuard(stop_distance, self.cfg.consecutive_scans)
         self.walking = False
@@ -48,6 +49,10 @@ class ObstacleStop(Node):
     def command_callback(self, msg):
         command = msg.data.strip().lower()
         if command in WALK_COMMANDS:
+            sector = self.forward_angle + (math.pi if command == 'back' else 0.0)
+            if sector != self.sector:
+                self.guard.reset()
+                self.sector = sector
             self.walking = True
         elif command in HALT_COMMANDS:
             self.walking = False
@@ -55,7 +60,7 @@ class ObstacleStop(Node):
     def scan_callback(self, msg):
         closest = closest_in_sector(
             msg.ranges, msg.angle_min, msg.angle_increment, msg.range_min,
-            msg.range_max, self.forward_angle, self.half_width, self.min_valid_range)
+            msg.range_max, self.sector, self.half_width, self.min_valid_range)
         distance = closest[0] if closest else None
         self.distance_publisher.publish(
             Float32(data=float(distance) if distance is not None else math.nan))
@@ -63,9 +68,9 @@ class ObstacleStop(Node):
             return
         self.walking = False
         self.command_publisher.publish(String(data='stand'))
-        angle = math.degrees(wrap_angle(closest[1] - self.forward_angle))
+        angle = math.degrees(wrap_angle(closest[1] - self.sector))
         self.get_logger().warning(
-            f'Obstacle à {distance:.2f} m ({angle:+.0f}° de l\'avant) : '
+            f'Obstacle à {distance:.2f} m ({angle:+.0f}° du sens de marche) : '
             'commande "stand" envoyée.')
 
 

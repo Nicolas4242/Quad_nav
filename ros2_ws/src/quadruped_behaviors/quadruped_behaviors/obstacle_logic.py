@@ -37,6 +37,10 @@ class ObstacleGuard:
         self.consecutive_scans = max(1, int(consecutive_scans))
         self._count = 0
 
+    def reset(self):
+        """Ne pas cumuler les obstacles de deux secteurs différents."""
+        self._count = 0
+
     def update(self, distance, walking):
         """Renvoyer True s'il faut envoyer 'stand' maintenant."""
         if distance is not None and distance < self.stop_distance:

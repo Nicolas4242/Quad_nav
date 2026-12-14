@@ -192,6 +192,7 @@ const float A_OFFSET_RAD = 90.0f * DEG_TO_RAD_F;
 enum RunMode {
   MODE_STANDING,
   MODE_WALKING,
+  MODE_WALKING_BACKWARD,
   MODE_STOPPED
 };
 
@@ -260,6 +261,7 @@ const char* modeName() {
   switch (mode) {
     case MODE_STANDING: return "STANDING";
     case MODE_WALKING:  return "WALKING";
+    case MODE_WALKING_BACKWARD: return "WALKING_BACKWARD";
     case MODE_STOPPED:  return "STOPPED";
     default:            return "UNKNOWN";
   }
@@ -782,8 +784,12 @@ void setMode(RunMode newMode, const char* reason) {
   sendModeState(reason);
 }
 
+bool isWalking() {
+  return mode == MODE_WALKING || mode == MODE_WALKING_BACKWARD;
+}
+
 void toggleWalkStand() {
-  if (mode == MODE_WALKING) {
+  if (isWalking()) {
     setMode(MODE_STANDING, "toggle");
   } else if (mode == MODE_STANDING) {
     setMode(MODE_WALKING, "toggle");
@@ -797,6 +803,10 @@ void handleCommand(char* cmd) {
 
   if (strcmp(cmd, "W") == 0 || strcmp(cmd, "WALK") == 0 || strcmp(cmd, "START") == 0) {
     setMode(MODE_WALKING, "uart2_command");
+  }
+  else if (strcmp(cmd, "BACK") == 0 || strcmp(cmd, "B") == 0 ||
+           strcmp(cmd, "BACKWARD") == 0 || strcmp(cmd, "REVERSE") == 0) {
+    setMode(MODE_WALKING_BACKWARD, "uart2_command");
   }
   else if (strcmp(cmd, "S") == 0 || strcmp(cmd, "STAND") == 0 || strcmp(cmd, "STANDING") == 0) {
     setMode(MODE_STANDING, "uart2_command");
@@ -813,7 +823,7 @@ void handleCommand(char* cmd) {
     sendStatus(true);
   }
   else if (strcmp(cmd, "HELP") == 0) {
-    sendLine("CMDS,WALK/W/START,STAND/S,TOGGLE/T/SPACE,QUIT/Q/STOP/DISABLE,STATUS/STATE?/PING/SCAN,HELP");
+    sendLine("CMDS,WALK/W/START,BACK/B/BACKWARD/REVERSE,STAND/S,TOGGLE/T/SPACE,QUIT/Q/STOP/DISABLE,STATUS/STATE?/PING/SCAN,HELP");
   }
   else if (cmd[0] != '\0') {
     CMD_SERIAL.print("ERR,unknown_cmd=");
@@ -938,7 +948,7 @@ void setup() {
   lastStatusMs = millis();
 
   sendModeState("ready");
-  sendLine("CMDS,WALK/W/START,STAND/S,TOGGLE/T/SPACE,QUIT/Q/STOP/DISABLE,STATUS/STATE?/PING/SCAN,HELP");
+  sendLine("CMDS,WALK/W/START,BACK/B/BACKWARD/REVERSE,STAND/S,TOGGLE/T/SPACE,QUIT/Q/STOP/DISABLE,STATUS/STATE?/PING/SCAN,HELP");
 }
 
 void loop() {
@@ -955,9 +965,10 @@ void loop() {
   if ((long)(nowMs - nextLoopMs) >= 0) {
     nextLoopMs += TS_MS;
 
-    if (mode == MODE_WALKING) {
-      // MATLAB behavior: phase advances only while walking.
-      phaseIdx = (phaseIdx + 1) % N_CYC;
+    if (isWalking()) {
+      // Traverse the same cycle in reverse, preserving all leg offsets.
+      const int step = (mode == MODE_WALKING) ? 1 : -1;
+      phaseIdx = (phaseIdx + step + N_CYC) % N_CYC;
 
       int idxFR = (phaseIdx + SHIFT_FR) % N_CYC;
       int idxFL = (phaseIdx + SHIFT_FL) % N_CYC;
@@ -984,7 +995,7 @@ void loop() {
 
     writeAllLegsRad();
 
-    if (mode == MODE_WALKING) {
+    if (isWalking()) {
       digitalWrite(LED_BUILTIN, (phaseIdx % 10) < 5 ? HIGH : LOW);
     } else {
       digitalWrite(LED_BUILTIN, HIGH);

@@ -16,7 +16,7 @@ from std_msgs.msg import String
 
 from quadruped_behaviors.imu_logic import ImuEventDetector, ImuThresholds
 
-WALK_COMMANDS = {'start'}
+WALK_COMMANDS = {'start', 'back'}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
 
 

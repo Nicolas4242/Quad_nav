@@ -5,7 +5,7 @@ service /detect_objects.
 
 Si le robot marche, le nœud l'arrête d'abord ('stand'), attend qu'il soit
 immobile, analyse une image prise après cet arrêt, puis relance la marche
-('start'). Si le robot est déjà arrêté, l'analyse est immédiate.
+dans le sens initial ('start' ou 'back'). Si le robot est déjà arrêté, l'analyse est immédiate.
 
 Résultats : journal, /camera/detections (JSON dans std_msgs/String),
 /camera/detections/image (image annotée, visible avec web_video_server) et
@@ -29,7 +29,7 @@ from std_srvs.srv import Trigger
 from quadruped_behaviors.vision_utils import (
     SsdMobilenetDetector, draw_detections, image_to_bgr)
 
-WALK_COMMANDS = {'start'}
+WALK_COMMANDS = {'start', 'back'}
 HALT_COMMANDS = {'stand', 'stop', 'quit'}
 
 
@@ -47,6 +47,7 @@ class ObjectDetector(Node):
         self.last_annotated = None
         # État de marche, déduit de /command comme dans les autres nœuds.
         self.walking = False
+        self.walk_command = None
         # Pause en cours : moment à partir duquel l'image est considérée nette.
         self.busy = False
         self.resume_after = False
@@ -104,6 +105,7 @@ class ObjectDetector(Node):
             self.request_detection()
         elif command in WALK_COMMANDS:
             self.walking = True
+            self.walk_command = command
             if self.busy and self.resume_after:
                 self.resume_after = False
                 self.get_logger().warning(
@@ -161,7 +163,7 @@ class ObjectDetector(Node):
     def resume_walking(self):
         if self.resume_after:
             self.resume_after = False
-            self.send_command('start')
+            self.send_command(self.walk_command)
             self.walking = True
             self.get_logger().info('Détection terminée : marche relancée.')
 

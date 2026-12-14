@@ -23,7 +23,8 @@ def main(args=None):
     rclpy.init(args=args)
     node = CommandPublisher()
 
-    print('Commandes : start, stand, stop, status, quit')
+    print('Commandes : start, back, stand, stop, status, quit')
+    print('back = marche arrière. Passer par stand avant de changer de sens.')
     print('quit demande stand à l’Arduino via le récepteur, puis ferme les deux nœuds ROS.')
 
     try:

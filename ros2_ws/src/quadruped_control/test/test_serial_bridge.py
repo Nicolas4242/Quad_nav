@@ -131,12 +131,12 @@ class SerialBridgeTests(unittest.TestCase):
         self.assertEqual(msg.linear_acceleration.z, 2.0)
 
     def test_commands_and_invalid_command(self):
-        for command in [' START ', 'stand', 'stop', 'status']:
+        for command in [' START ', ' BACK ', 'stand', 'stop', 'status']:
             self.node.listener_callback(SimpleNamespace(data=command))
         self.node.listener_callback(SimpleNamespace(data='start\nstop'))
         self.assertEqual(
             [call.args[0] for call in self.node.ser.write.call_args_list],
-            [b'start\n', b'stand\n', b'stop\n', b'status\n'])
+            [b'start\n', b'back\n', b'stand\n', b'stop\n', b'status\n'])
         self.assertFalse(self.node.stop_requested)
         self.node.ser.flush.assert_not_called()
 

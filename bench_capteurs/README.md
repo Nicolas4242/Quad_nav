@@ -1,10 +1,47 @@
-# Comparer les fréquences des capteurs
+# Quad_nav · Tester les capteurs en 5 étapes
 
-**Premier essai · 2 terminaux SSH · 2 minutes de mesure et de stabilisation.** On compare la caméra seule, le LiDAR seul puis les deux ensemble. Garder les servos hors tension et le bridge Arduino arrêté.
+Ouvre deux terminaux SSH sur le Pi. **A mesure, B lance les capteurs.** Garde A ouvert jusqu’au rapport.
 
-## 1. Préparer les deux terminaux
+**Avant de commencer** — Servomoteurs hors tension, liaison ROS avec l’Arduino arrêtée, anciens pilotes et pages vidéo fermés. Si une commande échoue, arrête-toi à cette étape.
 
-Sur le Pi, après installation des packages, copier ce bloc dans **A et B**.
+## 1. Mettre à jour le Pi · A
+
+```bash
+cd ~/Quad_nav && git pull --ff-only origin main
+```
+
+Une fois la mise à jour réussie, compile les deux paquets ROS.
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/camera_ws/install/local_setup.bash
+cd ~/Quad_nav/ros2_ws && colcon build --symlink-install --packages-up-to quadruped_behaviors
+```
+
+## 2. Vérifier le logiciel · A
+
+```bash
+cd ~/Quad_nav
+bash bench_capteurs/verifier.sh logiciel
+python3 -c 'import matplotlib, yaml'
+grep serial_port ros2_ws/src/quadruped_control/config/robot.yaml
+```
+
+Vérifie les `OK` et compare les ports USB détectés aux deux dernières lignes (Arduino puis LiDAR). Si les ports diffèrent, corrige [robot.yaml](../ros2_ws/src/quadruped_control/config/robot.yaml), recompile et revérifie.
+
+## 3. Tester la caméra et l’obstacle · A
+
+Dégage l’avant du LiDAR et laisse un objet visible à la caméra.
+
+```bash
+bash bench_capteurs/verifier.sh capteurs
+```
+
+Confirme le port du LiDAR. Le script mesure les fréquences et teste la détection. **À sa demande**, place l’obstacle à la distance indiquée et valide sous 40 s. Vérifie que ROS affiche « start » puis « stand ». Retire l’obstacle à la fin du script.
+
+## 4. Mesurer les 7 configurations · A et B
+
+**Dans A puis dans B**, copie le même bloc.
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -13,29 +50,39 @@ source ~/Quad_nav/ros2_ws/install/local_setup.bash
 cd ~/Quad_nav/bench_capteurs
 ```
 
-Fermer les anciens pilotes et pages web. Vérifier le port du C1 dans `robot.yaml`.
-
-## 2. Lancer la série dans A
+**Dans A seulement**, lance les essais 1 à 3 (caméra, LiDAR, puis les deux).
 
 ```bash
 RUN="mesures/$(date +%Y%m%d_%H%M%S)"
 python3 mesure.py camera lidar lidar_camera --seconds 30 --warmup 10 --repeat 1 --out "$RUN"
 ```
 
-**À chaque étape**, A affiche la commande à copier dans B.
+**À chaque essai, répète ces trois gestes.**
 
-1. **B** — Arrêter le lancement précédent avec Ctrl+C s’il y en a un. Copier la nouvelle commande et attendre que le pilote soit prêt.
-2. **A** — Appuyer sur Entrée. Le banc attend 10 s, mesure 30 s et sauvegarde les résultats.
-3. Recommencer à l’invite suivante. Après le troisième essai, arrêter B avec Ctrl+C.
+1. Dans **B**, arrête le lancement précédent avec **Ctrl+C** s’il y en a un.
+2. Copie la ligne `ros2 launch ...` affichée par **A** et exécute-la dans **B**.
+3. Quand les pilotes sont prêts, appuie sur **Entrée dans A**. Garde la scène fixe.
 
-## 3. Lire les résultats dans A
+Le banc attend 10 s, mesure 30 s et sauvegarde tout seul. Après le troisième essai, arrête B avec **Ctrl+C**.
+
+**Pause avant l’IMU.** L’Arduino peut redresser le robot au démarrage. Continue uniquement sur un banc stabilisé, avec une mise en service supervisée. Sinon passe à l’étape 5 avec les trois premiers essais.
+
+**Dans A**, lance les essais 4 à 7 (IMU seule, avec LiDAR, avec caméra, puis les trois ensemble).
+
+```bash
+python3 mesure.py imu imu_lidar imu_camera ensemble --seconds 30 --warmup 10 --repeat 1 --out "$RUN"
+```
+
+Répète les trois gestes à chaque essai. Garde le robot immobile. À la fin, arrête B avec **Ctrl+C**. Les sept essais prennent 4 min 40 hors manipulations.
+
+## 5. Lire les résultats · A
 
 ```bash
 python3 bilan.py "$RUN" --out "$RUN/rapport"
 cat "$RUN/rapport/synthese.csv"
-echo "$RUN/rapport"
+realpath "$RUN/rapport"
 ```
 
-Ouvrir **comparaison.png** pour voir si le débit baisse avec les deux capteurs. Dans **synthese.csv**, vérifier que les essais sont valides, puis comparer `ecart_solo_pct` et `pire_silence_ms`. Une moyenne stable peut cacher une interruption.
+Dans le dossier affiché sur le Pi, ouvre **comparaison.png**. Dans **synthese.csv**, vérifie que « valides » égale « essais », puis compare la fréquence (mediane_hz) et la plus longue interruption (pire_silence_ms) par capteur.
 
-**Pour la suite** — [IMU, serveurs, comportements, balayage et traces physiques](ESSAIS_AVANCES.md). Pour afficher les commandes de la campagne complète sans rien lancer, exécuter `python3 mesure.py camera lidar imu ensemble serveurs clients charge --plan`.
+**[Suite facultative · répétitions, web, vision et limites caméra](ESSAIS_AVANCES.md)** · [Dépannage](../DIAGNOSTICS_AVANCES.md)

@@ -33,6 +33,13 @@ class ObstacleLogicTest(unittest.TestCase):
         result = closest({170: 0.8, -170: 0.9, 0: 0.5}, forward_deg=180.0, half_deg=20.0)
         self.assertAlmostEqual(result[0], 0.8)
 
+    def test_direction_change_requires_new_scans(self):
+        guard = ObstacleGuard(1.0, consecutive_scans=2)
+        self.assertFalse(guard.update(0.7, walking=True))
+        guard.reset()
+        self.assertFalse(guard.update(0.4, walking=True))
+        self.assertTrue(guard.update(0.4, walking=True))
+
     def test_guard_needs_consecutive_scans_while_walking(self):
         guard = ObstacleGuard(1.0, consecutive_scans=2)
         self.assertFalse(guard.update(0.8, walking=True))

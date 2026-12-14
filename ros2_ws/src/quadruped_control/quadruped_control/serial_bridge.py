@@ -52,7 +52,7 @@ def read_from_arduino(ser, node, stop_event):
 class SerialBridge(Node):
     """Envoyer les commandes et publier l'IMU depuis la même liaison."""
 
-    VALID_COMMANDS = {'start', 'stand', 'stop', 'status'}
+    VALID_COMMANDS = {'start', 'back', 'stand', 'stop', 'status'}
 
     def __init__(self):
         super().__init__('serial_bridge')
@@ -71,7 +71,7 @@ class SerialBridge(Node):
         if command != 'quit' and command not in self.VALID_COMMANDS:
             self.get_logger().warning(
                 f'Commande refusée : "{command}". '
-                'Commandes autorisées : start, stand, stop, status, quit.')
+                'Commandes autorisées : start, back, stand, stop, status, quit.')
             return
 
         try:
@@ -154,7 +154,7 @@ def main(args=None):
             target=read_from_arduino, args=(ser, node, stop_event), daemon=True)
         reader_thread.start()
         node.get_logger().info(
-            f'Arduino connecté sur {port}. Commandes : start, stand, stop, status, '
+            f'Arduino connecté sur {port}. Commandes : start, back, stand, stop, status, '
             f'quit. IMU publiée sur {node.cfg.topics.imu}.')
         while rclpy.ok() and not node.stop_requested:
             rclpy.spin_once(node, timeout_sec=node.cfg.spin_timeout_s)

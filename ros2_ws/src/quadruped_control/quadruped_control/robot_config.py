@@ -137,7 +137,7 @@ def validate(name, values):
                 or axes[0][-1] == axes[1][-1] or not p.recover_tilt_deg < p.fall_tilt_deg <= 180):
             raise ValueError('imu_monitor : vérifier les axes et les inclinaisons')
     if name == 'object_detector' and p.trigger_word.strip().lower() in (
-            'start', 'stand', 'stop', 'status', 'quit'):
+            'start', 'back', 'stand', 'stop', 'status', 'quit'):
         raise ValueError('trigger_word réservé au bridge')
     return p
 
